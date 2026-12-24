@@ -1,0 +1,54 @@
+--- a/opensfm/src/lib/sfm/src/ba_helpers.cc
++++ b/opensfm/src/lib/sfm/src/ba_helpers.cc
+@@ -1049,9 +1049,12 @@
+       config["bundle_analytic_derivatives"].cast<bool>());
+   const auto start = std::chrono::high_resolution_clock::now();
+ 
++  std::vector<map::ShotId> ordered_shots(shot_ids.begin(), shot_ids.end());
++  std::sort(ordered_shots.begin(), ordered_shots.end());
++
+   // gather required rig data to setup
+   std::unordered_set<map::RigInstanceId> rig_instances_ids;
+-  for (const auto& shot_id : shot_ids) {
++  for (const auto& shot_id : ordered_shots) {
+     const auto& shot = map.GetShot(shot_id);
+     rig_instances_ids.insert(shot.GetRigInstanceId());
+   }
+@@ -1083,13 +1086,17 @@
+   }
+ 
+   std::unordered_set<map::Landmark*> landmarks;
+-  for (const auto& shot_id : shot_ids) {
++  for (const auto& shot_id : ordered_shots) {
+     const auto& shot = map.GetShot(shot_id);
+     for (const auto& lm_obs : shot.GetLandmarkObservations()) {
+       landmarks.insert(lm_obs.first);
+     }
+   }
+-  for (const auto& landmark : landmarks) {
++  std::vector<const map::Landmark*> ordered_landmarks(landmarks.begin(),
++                                                      landmarks.end());
++  std::sort(ordered_landmarks.begin(), ordered_landmarks.end(),
++            [](const auto* a, const auto* b) { return a->id_ < b->id_; });
++  for (const auto* landmark : ordered_landmarks) {
+     ba.AddPoint(landmark->id_, landmark->GetGlobalPos(), fix_points);
+   }
+ 
+@@ -1146,9 +1153,15 @@
+   // add observations
+   int added_reprojections = 0;
+   const auto t_projections_start = std::chrono::high_resolution_clock::now();
+-  for (const auto& shot_id : shot_ids) {
++  for (const auto& shot_id : ordered_shots) {
+     const auto& shot = map.GetShot(shot_id);
+-    for (const auto& lm_obs : shot.GetLandmarkObservations()) {
++    const auto& observations = shot.GetLandmarkObservations();
++    std::vector<std::pair<map::Landmark*, map::ObservationIndex>> ordered(
++        observations.begin(), observations.end());
++    std::sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) {
++      return a.first->id_ < b.first->id_;
++    });
++    for (const auto& lm_obs : ordered) {
+       const auto& obs = shot.GetObservationPool()->Get(lm_obs.second);
+       ba.AddPointProjectionObservation(shot.id_, lm_obs.first->id_, obs.point,
+                                        obs.scale, false, std::nullopt);

@@ -1,0 +1,128 @@
+--- a/opensfm/src/lib/sfm/src/ba_helpers.cc
++++ b/opensfm/src/lib/sfm/src/ba_helpers.cc
+@@ -21,6 +21,26 @@
+ #include "map/defines.h"
+ 
+ namespace {
++// Stable residual order keeps Ceres' floating-point accumulation independent
++// of the addresses used as the observation map's keys.
++std::vector<std::pair<map::Shot*, map::ObservationIndex>> OrderedObservations(
++    const map::Landmark& landmark) {
++  const auto& observations = landmark.GetObservations();
++  std::vector<std::pair<map::Shot*, map::ObservationIndex>> ordered(
++      observations.begin(), observations.end());
++  std::sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) {
++    return a.first->id_ < b.first->id_;
++  });
++  return ordered;
++}
++
++std::vector<map::TrackId> OrderedTracks(
++    const std::unordered_set<map::TrackId>& tracks) {
++  std::vector<map::TrackId> ordered(tracks.begin(), tracks.end());
++  std::sort(ordered.begin(), ordered.end());
++  return ordered;
++}
++
+ // Returns true if the rows of X (Nx3) are approximately collinear.
+ // Requires X.rows() >= 3.
+ bool ArePointsCollinear(const MatX3d& X) {
+@@ -272,7 +292,7 @@
+   std::unordered_set<map::Landmark*> points;
+   size_t added_landmarks = 0;
+   size_t added_reprojections = 0;
+-  for (const auto& selected_track_id : subset) {
++  for (const auto& selected_track_id : OrderedTracks(subset)) {
+     auto& lm = map.GetLandmark(selected_track_id);
+ 
+     auto* ba_point = ba.AddPoint(lm.id_, lm.GetGlobalPos(), point_constant);
+@@ -281,7 +301,7 @@
+     result.point_ids.push_back(lm.id_);
+     ++added_landmarks;
+ 
+-    for (const auto& obs_pair : lm.GetObservations()) {
++    for (const auto& obs_pair : OrderedObservations(lm)) {
+       auto* shot = obs_pair.first;
+       const auto& obs = map.GetObservationPool()->Get(obs_pair.second);
+ 
+@@ -638,7 +658,7 @@
+   std::unordered_set<map::Landmark*> points;
+   size_t added_landmarks = 0;
+   size_t added_reprojections = 0;
+-  for (const auto& selected_track_id : subset) {
++  for (const auto& selected_track_id : OrderedTracks(subset)) {
+     auto& lm = map.GetLandmark(selected_track_id);
+ 
+     auto* ba_point = ba.AddPoint(lm.id_, lm.GetGlobalPos(), point_constant);
+@@ -647,7 +667,7 @@
+     result.point_ids.push_back(lm.id_);
+     ++added_landmarks;
+ 
+-    for (const auto& obs_pair : lm.GetObservations()) {
++    for (const auto& obs_pair : OrderedObservations(lm)) {
+       auto* shot = obs_pair.first;
+       const auto& obs = map.GetObservationPool()->Get(obs_pair.second);
+ 
+@@ -954,8 +974,10 @@
+   std::vector<std::pair<map::TrackId, size_t>> grid(grid_size * grid_size,
+                                                     {"", 0});
+ 
+-  // For each shot (image)
+-  for (const auto& shot_id : shot_ids) {
++  // Earlier shots can reserve a track; visit them in stable ID order.
++  std::vector<map::ShotId> ordered_shots(shot_ids.begin(), shot_ids.end());
++  std::sort(ordered_shots.begin(), ordered_shots.end());
++  for (const auto& shot_id : ordered_shots) {
+     const auto& shot = map.GetShot(shot_id);
+     const int width = shot.GetCamera()->width;
+     const int height = shot.GetCamera()->height;
+@@ -986,10 +1008,12 @@
+                               static_cast<int>(grid_size - 1));
+       // Track length = number of observations
+       const size_t track_len = lm->GetObservations().size();
+-      // Keep the longest track in this cell
+-      if (track_len > grid[gx + gy * grid_size].second &&
++      // Keep the longest track and break ties by stable track ID.
++      auto& cell = grid[gx + gy * grid_size];
++      if ((track_len > cell.second ||
++           (track_len == cell.second && lm->id_ < cell.first)) &&
+           set_selected_tracks.count(lm->id_) == 0) {
+-        grid[gx + gy * grid_size] = {lm->id_, track_len};
++        cell = {lm->id_, track_len};
+       }
+     }
+ 
+@@ -1534,8 +1558,10 @@
+   std::unordered_map<const map::Shot*, bundle::Shot*> shot_lookup;
+   shot_lookup.reserve(map.GetShots().size());
+ 
+-  for (const auto& shot_pair : map.GetShots()) {
+-    const auto& shot = shot_pair.second;
++  std::vector<map::ShotId> ordered_shots(shot_ids.begin(), shot_ids.end());
++  std::sort(ordered_shots.begin(), ordered_shots.end());
++  for (const auto& shot_id : ordered_shots) {
++    const auto& shot = map.GetShot(shot_id);
+ 
+     if (do_add_align_vector) {
+       constexpr double std_dev = 1e-3;
+@@ -1544,11 +1570,16 @@
+     shot_lookup[&shot] = ba.GetShotRaw(shot.id_);
+   }
+ 
++  std::vector<const map::Landmark*> ordered_landmarks;
++  ordered_landmarks.reserve(landmark_lookup.size());
+   for (const auto& lm_pair : landmark_lookup) {
+-    const map::Landmark* lm = lm_pair.first;
+-    bundle::Point* bp = lm_pair.second;
+-
+-    for (const auto& obs_entry : lm->GetObservations()) {
++    ordered_landmarks.push_back(lm_pair.first);
++  }
++  std::sort(ordered_landmarks.begin(), ordered_landmarks.end(),
++            [](const auto* a, const auto* b) { return a->id_ < b->id_; });
++  for (const auto* lm : ordered_landmarks) {
++    bundle::Point* bp = landmark_lookup.at(lm);
++    for (const auto& obs_entry : OrderedObservations(*lm)) {
+       map::Shot* shot = obs_entry.first;
+       const auto& obs = shot->GetObservationPool()->Get(obs_entry.second);
+ 

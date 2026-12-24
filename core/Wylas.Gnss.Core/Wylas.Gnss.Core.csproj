@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+<ItemGroup>
+    <EmbeddedResource Include="Photogrammetry/OpenSfmCheckpointScore.py" LogicalName="Wylas.Gnss.Core.Photogrammetry.OpenSfmCheckpointScore.py" />
+    <EmbeddedResource Include="Photogrammetry/OpenSfmExactCameraPosition.py" LogicalName="Wylas.Gnss.Core.Photogrammetry.OpenSfmExactCameraPosition.py" />
+    <EmbeddedResource Include="Photogrammetry/OpenSfmDenseTool.py" LogicalName="Wylas.Gnss.Core.Photogrammetry.OpenSfmDenseTool.py" />
+    <EmbeddedResource Include="Photogrammetry/OpenSfmProductValidation.py" LogicalName="Wylas.Gnss.Core.Photogrammetry.OpenSfmProductValidation.py" />
+    <EmbeddedResource Include="Photogrammetry/OpenSfmRegisteredProducts.py" LogicalName="Wylas.Gnss.Core.Photogrammetry.OpenSfmRegisteredProducts.py" />
+    <EmbeddedResource Include="Photogrammetry/PotreePreviewServer.py" LogicalName="Wylas.Gnss.Core.Photogrammetry.PotreePreviewServer.py" />
+    <EmbeddedResource Include="Photogrammetry/ortho_preview.py" LogicalName="Wylas.Gnss.Core.Photogrammetry.ortho_preview.py" />
+    <EmbeddedResource Include="Photogrammetry/OpenSfmProcessingPdf.py" LogicalName="Wylas.Gnss.Core.Photogrammetry.OpenSfmProcessingPdf.py" />
+    <EmbeddedResource Include="Photogrammetry/OpenSfmProjectQualityPdf.py" LogicalName="Wylas.Gnss.Core.Photogrammetry.OpenSfmProjectQualityPdf.py" />
+  </ItemGroup>
+</Project>

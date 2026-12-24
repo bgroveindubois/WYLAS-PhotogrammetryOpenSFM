@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationIcon>../../shared_gui/Assets/WYLAS.ico</ApplicationIcon>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Product>WYLAS Photogrammetry</Product>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../shared_gui/Wylas.Gnss.Desktop.csproj" />
+  </ItemGroup>
+</Project>

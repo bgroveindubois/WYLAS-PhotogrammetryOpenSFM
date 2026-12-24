@@ -1,0 +1,75 @@
+--- a/opensfm/src/lib/sfm/src/ba_helpers.cc
++++ b/opensfm/src/lib/sfm/src/ba_helpers.cc
+@@ -1253,11 +1253,17 @@
+   // Beyond a certain scale, a single global solve no longer fits in memory.
+   // Switch to the stochastic solver, which bundles the scene in K limited-size
+   // rounds. Missing key (partial configs) disables stochastic for safety.
++  const bool exact_camera_centres =
++      config.contains("wylas_research_exact_camera_centres") &&
++      config["wylas_research_exact_camera_centres"].cast<bool>();
+   const size_t stochastic_threshold =
+       config.contains("stochastic_bundle_shot_count")
+           ? config["stochastic_bundle_shot_count"].cast<size_t>()
+           : std::numeric_limits<size_t>::max();
+   if (stochastic_threshold > 0 && map.NumberOfShots() >= stochastic_threshold) {
++    if (exact_camera_centres) {
++      throw std::runtime_error("Exact camera centres research requires full bundle.");
++    }
+     return BundleStochastic(map, camera_priors, rig_camera_priors, gcp,
+                             grid_size, config);
+   }
+@@ -1414,6 +1420,9 @@
+     const AlignedVector<map::GroundControlPoint>& gcp, int grid_size,
+     const py::dict& config) {
+   py::dict report;
++  const bool exact_camera_centres =
++      config.contains("wylas_research_exact_camera_centres") &&
++      config["wylas_research_exact_camera_centres"].cast<bool>();
+ 
+   // Get shot ids from the map
+   const auto& all_shots = map.GetShots();
+@@ -1512,6 +1521,20 @@
+     adjust_rig_cameras = false;
+   }
+ 
++  if (exact_camera_centres) {
++    if (adjust_rig_cameras || !gcp.empty() || !config["bundle_use_gps"].cast<bool>()) {
++      throw std::runtime_error(
++          "Exact camera centres research requires GPS, locked rigs, and no controls.");
++    }
++    for (const auto& camera_pair : map.GetRigCameras()) {
++      const auto& rig_pose = camera_pair.second.pose;
++      if (rig_pose.GetOrigin().norm() > 1e-12 ||
++          rig_pose.RotationCameraToWorldMin().norm() > 1e-12) {
++        throw std::runtime_error(
++            "Exact camera centres research requires identity rig cameras.");
++      }
++    }
++  }
+   for (const auto& camera_pair : map.GetRigCameras()) {
+     ba.AddRigCamera(camera_pair.first, camera_pair.second.pose,
+                     rig_camera_priors.at(camera_pair.first).pose,
+@@ -1553,8 +1576,22 @@
+       }
+     }
+ 
+-    ba.AddRigInstance(instance_pair.first, instance.GetPose(), shot_cameras,
++    geometry::Pose initial_pose = instance.GetPose();
++    if (exact_camera_centres) {
++      if (shot_cameras.size() != 1 || gps_count != 1 ||
++          !average_position.allFinite() || !average_std.allFinite()) {
++        throw std::runtime_error(
++            "Exact camera centres research requires one measured camera per rig.");
++      }
++      initial_pose.SetOrigin(average_position);
++    }
++    ba.AddRigInstance(instance_pair.first, initial_pose, shot_cameras,
+                       shot_rig_cameras, false);
++    if (exact_camera_centres) {
++      ba.GetShotRaw(shot_cameras.begin()->first)
++          ->GetRigInstance()->SetParametersToOptimize(
++              {bundle::Pose::RX, bundle::Pose::RY, bundle::Pose::RZ});
++    }
+ 
+     if (config["bundle_use_gps"].cast<bool>() && gps_count > 0) {
+       average_position /= gps_count;

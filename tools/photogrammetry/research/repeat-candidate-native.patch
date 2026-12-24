@@ -1,0 +1,117 @@
+--- a/opensfm/src/lib/sfm/src/reconstruction_grower.cc
++++ b/opensfm/src/lib/sfm/src/reconstruction_grower.cc
+@@ -291,9 +291,10 @@
+       result.emplace_back(shot_id, static_cast<int>(track_set.size()));
+     }
+   }
+-  // Sort descending by count
+-  std::sort(result.begin(), result.end(),
+-            [](const auto& a, const auto& b) { return a.second > b.second; });
++  // Break equal-count ties by shot identifier, independent of hash iteration.
++  std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
++    return a.second == b.second ? a.first < b.first : a.second > b.second;
++  });
+   return result;
+ }
+ 
+@@ -328,7 +329,10 @@
+ 
+   std::unordered_set<map::TrackId> created_tracks;
+ 
+-  for (const auto& track_id : candidate_tracks) {
++  std::vector<map::TrackId> ordered_tracks(candidate_tracks.begin(),
++                                           candidate_tracks.end());
++  std::sort(ordered_tracks.begin(), ordered_tracks.end());
++  for (const auto& track_id : ordered_tracks) {
+     auto obs_indices = tracks_manager.GetTrackObservationIndices(track_id);
+ 
+     track_obs.clear();
+@@ -340,6 +344,9 @@
+     if (track_obs.size() < 2) {
+       continue;
+     }
++    std::sort(track_obs.begin(), track_obs.end(), [](const auto& a, const auto& b) {
++      return a.first->GetId() < b.first->GetId();
++    });
+ 
+     const size_t n = track_obs.size();
+     origins.resize(n, 3);
+@@ -406,6 +413,9 @@
+   if (n_correspondences < min_inliers) {
+     return result;
+   }
++
++  // RANSAC seeds its index sampler. Give each index a stable track.
++  std::sort(track_ids.begin(), track_ids.end());
+ 
+   // Build bearing and point matrices
+   const auto& cam = map.GetCamera(camera_id);
+--- a/opensfm/src/lib/sfm/src/retriangulation.cc
++++ b/opensfm/src/lib/sfm/src/retriangulation.cc
+@@ -8,6 +8,7 @@
+ #include <sfm/retriangulation.h>
+ #include <sfm/tracks_helpers.h>
+ 
++#include <algorithm>
+ #include <atomic>
+ #include <condition_variable>
+ #include <limits>
+@@ -159,9 +160,11 @@
+   auto& shots = map.GetShots();
+   auto track_ids = tracks_manager.GetTrackIds();
+ 
+-  // Randomize track ids to avoid threads to only get invalid tracks
+-  std::shuffle(track_ids.begin(), track_ids.end(),
+-               std::mt19937{std::random_device{}()});
++  // Keep serial insertion stable and retain load balancing for parallel work.
++  std::sort(track_ids.begin(), track_ids.end());
++  if (processes > 1) {
++    std::shuffle(track_ids.begin(), track_ids.end(), std::mt19937{42});
++  }
+ 
+   // Helper lambda to process a single track.
+   // When use_robust=true, track_obs is filtered to only contain inliers.
+@@ -186,6 +189,9 @@
+     if (track_obs.size() < 2) {
+       return {false, Vec3d::Zero()};
+     }
++    std::sort(track_obs.begin(), track_obs.end(), [](const auto& a, const auto& b) {
++      return a.first->GetId() < b.first->GetId();
++    });
+ 
+     const size_t track_size = track_obs.size();
+     if (static_cast<size_t>(origins.rows()) < track_size) {
+@@ -309,6 +315,7 @@
+ 
+   int count = 0;
+   std::vector<map::TrackId> track_ids_vec(track_ids.begin(), track_ids.end());
++  std::sort(track_ids_vec.begin(), track_ids_vec.end());
+   std::vector<map::TrackId> to_delete;
+ #pragma omp parallel num_threads(processing_threads)
+   {
+@@ -317,6 +324,7 @@
+     std::vector<double> threshold_list(kDefaultObservations, reproj_threshold);
+     MatX3d origins(kDefaultObservations, 3);
+     MatX3d bearings(kDefaultObservations, 3);
++    std::vector<const map::Shot*> shot_order;
+ #pragma omp for schedule(static)
+     for (int i = 0; i < static_cast<int>(track_ids_vec.size()); ++i) {
+       const auto& track_id = track_ids_vec.at(i);
+@@ -341,9 +349,15 @@
+         bearings.resize(num_observations, 3);
+       }
+ 
++      shot_order.clear();
++      shot_order.reserve(num_observations);
++      for (const auto& obs_pair : observations) {
++        shot_order.push_back(obs_pair.first);
++      }
++      std::sort(shot_order.begin(), shot_order.end(),
++                [](const auto* a, const auto* b) { return a->GetId() < b->GetId(); });
+       int idx = 0;
+-      for (const auto& obs_pair : observations) {
+-        const map::Shot* shot = obs_pair.first;
++      for (const auto* shot : shot_order) {
+         origins.row(idx) = shot->GetPose()->GetOrigin();
+         bearings.row(idx) = shot->LandmarkBearing(&landmark);
+         ++idx;
