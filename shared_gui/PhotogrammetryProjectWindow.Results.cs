@@ -25,7 +25,7 @@ internal sealed partial class PhotogrammetryProjectWindow
         dialog.ShowDialog(this);
     }
 
-    private static ImageryResultSection[] ImageryResultSections(PhotogrammetryProject project, OpenSfmSurfaceStatus results,
+    private ImageryResultSection[] ImageryResultSections(PhotogrammetryProject project, OpenSfmSurfaceStatus results,
         OpenSfmInitialRuntime? runtime, LinearUnit horizontalUnit)
     {
         return [InitialResults(), SurfaceResults(results.Step2, 2, "Step 2 · Dense cloud"),
@@ -79,26 +79,35 @@ internal sealed partial class PhotogrammetryProjectWindow
             {
                 actions.Add(new("Review HTML", async token => (await VerifySurfaceAsync(project, review, stage, token)).Report));
                 AddFile("Processing PDF", ImageryProcessingPdf);
-                if (stage == 2)
-                {
-                    AddFile("Open LAS cloud", "engine/undistorted/depthmaps/fused.las");
-                    AddFile("Open LAZ cloud", "engine/undistorted/depthmaps/fused.laz");
-                    AddFolder("Open point-cloud tiles", "engine/undistorted/depthmaps/las-tiles");
-                }
-                else
-                {
-                    AddFile("Open DSM GeoTIFF", "engine/products/dsm.tif");
-                    AddFile("Open orthomosaic GeoTIFF", "engine/products/ortho.tif");
-                    AddFolder("Open DSM tiles", "engine/products/dsm-tiles");
-                    AddFolder("Open orthomosaic tiles", "engine/products/ortho-tiles");
+                if (stage == 3)
                     AddFile("Raster validation", "engine/products/raster-validation.json");
+                // Processing artifacts remain available for internal preview only. Never open a raw grid file as an export.
+                if (HasAppliedShift)
+                {
+                    if (PhotogrammetryDeliverables.IsTiled(review))
+                        AddShifted(stage == 2 ? "Open shifted cloud tiles" : "Open shifted raster tiles", null);
+                    else if (stage == 2)
+                    {
+                        AddShifted("Open shifted LAS cloud", "Dense.las");
+                        if (artifacts.ContainsKey("engine/undistorted/depthmaps/fused.laz"))
+                            AddShifted("Open shifted LAZ cloud", "Dense.laz");
+                    }
+                    else
+                    {
+                        AddShifted("Open shifted DSM GeoTIFF", "DSM.tif");
+                        AddShifted("Open shifted orthomosaic GeoTIFF", "Orthomosaic.tif");
+                    }
                 }
 
-                void AddFolder(string title, string relative)
+                void AddShifted(string title, string? file)
                 {
-                    if (artifacts.Keys.Any(path => path.StartsWith(relative + '/', StringComparison.Ordinal)))
-                        actions.Add(new(title, async token => Path.GetFullPath(relative,
-                            (await VerifySurfaceAsync(project, review, stage, token)).Review.DirectoryPath)));
+                    actions.Add(new(title, async token =>
+                    {
+                        await VerifySurfaceAsync(project, review, stage, token);
+                        string path = await PhotogrammetryDeliverables.PublishedPathAsync(project, stage, token)
+                            ?? throw new InvalidDataException("Open Deliverables to publish the current shifted results first.");
+                        return file is null ? path : Path.Combine(Path.GetDirectoryName(path)!, file);
+                    }));
                 }
 
                 void AddFile(string title, string relative)
@@ -111,7 +120,8 @@ internal sealed partial class PhotogrammetryProjectWindow
                         }));
                 }
             }
-            string? note = review.Receipt.State == OpenSfmSurfaceState.Review ? "Evaluation product" : null;
+            string? note = review.Receipt.State != OpenSfmSurfaceState.Review ? null
+                : HasAppliedShift ? "Current registration required at export" : ShiftNotice();
             return new(stage, heading, SurfaceRunSummary(review), note, actions);
         }
     }

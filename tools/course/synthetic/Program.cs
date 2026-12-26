@@ -1,4 +1,5 @@
 using Wylas.Gnss.Core.Photogrammetry;
+using Wylas.Gnss.Core.Projects;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -49,7 +50,39 @@ await OpenSfmSurfaceSession.AcceptStep2Async(project, dense.DirectoryPath);
 var raster = await OpenSfmSurfaceSession.RunStep3Async(project, worker, new(PixelSizeMetres: 0.2, Resources: budget), progress);
 await raster.VerifyReviewAsync();
 Console.WriteLine("Step 3: " + raster.Receipt.Summary);
-var handoff = await TerrainVisionProjectHandoff.CreateAsync(project, Path.Combine(root, "SyntheticTerrain.wylas"));
+var handoffPath = Path.Combine(root, "SyntheticTerrain.wylas");
+if (await PhotogrammetryRegisteredDeliverables.PublishAsync(project, worker) is not null ||
+    (await PhotogrammetryProjectDeliveryHistory.VersionsAsync(project)).Any(version => version.ProjectId == project.Id))
+    throw new InvalidDataException("A surface was published before the simulated registration.");
+try
+{
+    await TerrainVisionProjectHandoff.CreateAsync(project, handoffPath);
+    throw new InvalidDataException("An unregistered handoff escaped the release gate.");
+}
+catch (InvalidOperationException error) when (error.Message == PhotogrammetryRegisteredDeliverables.PendingShift) { }
+
+// This fictional control derives from the fitted cameras. It exercises the registration gate only.
+// It is never an independent checkpoint, a surveyed position or an accuracy measurement.
+var centre = (await ProjectCoordinateTools.TransformAsync(4326, 32611, [(-117m, 35m)])).Single();
+var mark = new PhotogrammetryGcpPoint("Simulated", centre.East, centre.North, 800m);
+var candidates = await PhotogrammetryGcpPhotoCandidates.FindAsync(project, mark);
+string source = Path.Combine(root, "synthetic-registration.pnezd");
+await File.WriteAllTextAsync(source, FormattableString.Invariant($"Simulated,{mark.Northing},{mark.Easting},{mark.Height},GCP\n"));
+var control = await (await PhotogrammetryGroundControl.OpenAsync(project)).ImportPnezdAsync(source);
+foreach (var photo in candidates.Candidates.Where(candidate => candidate.Pixel.HasValue).Take(6))
+    control = await control.SetMarkAsync(control.Points.Single().Id, photo.ImageName, photo.SourceSha256, photo.Pixel!.Value);
+var measurements = await PhotogrammetryGcpSiteRegistration.MeasureAsync(project, control);
+control = await control.ApplySiteRegistrationAsync(measurements, new HashSet<PhotogrammetryGroundPointId>());
+Console.WriteLine("Synthetic self-projection applied for handoff testing only. No independent control or accuracy assessment.");
+await PhotogrammetryRegisteredDeliverables.PublishAsync(project, worker);
+var approved = await PhotogrammetryProjectDeliveryHistory.ExportableVersionsAsync(project);
+var merged = approved.Single(row => row.Kind == "Dense cloud");
+string selectedCopy = Path.Combine(root, "SyntheticRegistered.las");
+await PhotogrammetryProjectDeliveryHistory.ExportCopyAsync(project, merged, selectedCopy);
+if (!approved.Any(row => row.Kind == "Orthomosaic") || !File.Exists(selectedCopy) ||
+    (await PhotogrammetryProjectDeliveryHistory.VersionsAsync(project)).Any(row => row.ProjectId == project.Id && row.Frame == "Grid"))
+    throw new InvalidDataException("Registered delivery failed or a raw surface was also issued.");
+var handoff = await TerrainVisionProjectHandoff.CreateAsync(project, handoffPath);
 if (handoff.MatchedPhotos != inputs.Length || !File.Exists(handoff.CloudPath) || !File.Exists(handoff.OrthoPath))
     throw new InvalidDataException("The course handoff is missing the cloud, ortho or paired cameras.");
 Console.WriteLine($"Step 4: {handoff.MatchedPhotos} photos, cloud and orthomosaic. Open {handoff.ProjectPath} in WYLAS Terrain Vision.");

@@ -2,6 +2,18 @@
 
 **Surveying Without Subscriptions · Episode 1 · Windows x64 course build**
 
+## [Download Episode 1 for Windows](https://github.com/bgroveindubois/WYLAS-PhotogrammetryOpenSFM/archive/refs/heads/main.zip)
+
+1. Extract the source ZIP into a short folder. Review [the prerequisites](COURSE.md) and the dependency notices first.
+2. Install PowerShell 7.3+ and Git, .NET 10 SDK, Visual Studio 2022 C++ tools with CMake, Windows SDK and OpenCL. Double-click **Build-Windows.bat**. Confirm the downloads when ready. Setup needs a new folder at **C:\WYPhoto**. See the setup guide below for a different location.
+3. After setup, open **C:\WYPhoto\portable\WYLAS-PhotogrammetryOpenSFM\Wylas.Photogrammetry.exe**. Keep the portable folder together.
+4. For the tutorial, double-click **Check-Lesson.bat** after setup. Create and process 12 fictional images on this PC. Use a fresh C:\WYFlights\Lesson01.
+
+This download builds the app locally. It needs developer tools and internet for initial setup. Compiled third-party runtime files are excluded from GitHub.
+
+**New for the tutorial** · Full Brown estimates a lens per eligible flight with RTK positions locked. Review the Step 1 lens status and cut pavement cross sections before judging accuracy. Apply a site shift to release LAS and ortho deliverables. See [the flight checks](COURSE.md#field-checks).
+
+
 **Next lesson** [WYLAS-TerrainVision](https://github.com/bgroveindubois/WYLAS-TerrainVision) opens the linked cloud, orthomosaic and photographs from this exercise.
 
 Follow the path from overlapping UAV images to a point cloud, a digital surface model and an orthomosaic. Use the supplied generator to create a fictional 12-camera block before working with a field project. You can inspect the processing reports and export individual tiles.

@@ -1,6 +1,6 @@
 #requires -Version 7.3
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Work, [Parameter(Mandatory)][switch]$Download,
+param([Parameter(Mandatory)][string]$Work, [Parameter(Mandatory)][switch]$Download, [switch]$LocalPortable,
       [ValidateRange(1,8)][int]$Threads=2)
 $ErrorActionPreference='Stop'
 if (!$Download -or !$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Use Windows x64 and specify -Download for local setup.' }
@@ -25,4 +25,11 @@ $tools=Join-Path $PSScriptRoot 'tools/course'
 & "$tools/Build-CourseEngine.ps1" -Work $root -Download -Threads $Threads
 & "$tools/Build-CourseApp.ps1" -Work $root
 & "$tools/Test-CoursePhoto.ps1" -AppRoot "$root/app" -ReportFolder "$root/first-check" -CheckApp -RequireGpu
+if ($LocalPortable) {
+    & "$tools/Build-CourseApp.ps1" -Work $root -LocalPortable
+    $portableRoot=Join-Path $root 'portable/WYLAS-PhotogrammetryOpenSFM'
+    & "$tools/Test-CoursePhoto.ps1" -AppRoot $portableRoot -ReportFolder "$root/portable-check" -CheckApp -RequireGpu
+    Write-Host "Ready. Run $portableRoot/Wylas.Photogrammetry.exe. Keep $root/app for the lesson."
+    return
+}
 Write-Host "Ready. Run $root/app/Wylas.Photogrammetry.exe and see COURSE.md for the generated training flight."

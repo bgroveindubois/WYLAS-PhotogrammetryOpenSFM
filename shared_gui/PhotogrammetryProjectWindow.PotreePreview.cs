@@ -17,10 +17,11 @@ internal sealed partial class PhotogrammetryProjectWindow
             var runs = await OpenSfmSurfaceSession.StatusAsync(project, token);
             if (runs.Step2 is not { } dense || !CanOpenSurfaceReview(dense))
                 throw new InvalidOperationException("Complete a verified Step 2 dense review before opening Potree.");
-            await PhotogrammetryProjectDeliveryHistory.PublishGridAsync(project, dense, token);
-            var versions = await PhotogrammetryProjectDeliveryHistory.VersionsAsync(project, token);
+            if (await PhotogrammetryRegisteredDeliverables.PublishAsync(project, initialRuntime, token) is null)
+                throw new InvalidOperationException(ShiftNotice());
+            var versions = await PhotogrammetryProjectDeliveryHistory.ExportableVersionsAsync(project, token);
             var selected = versions.LastOrDefault(version => version.ProjectId == project.Id && version.Kind == "Dense cloud" &&
-                version.SourceRevision == Path.GetFileName(dense.DirectoryPath));
+                !version.IsTileSet);
             if (selected is null)
                 throw new InvalidDataException("The current dense LAS could not be located in delivery history.");
             await OpenPotreePreviewAsync(project, selected, runtime, TopLevelControl ?? this, token);

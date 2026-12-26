@@ -52,30 +52,41 @@ public static class PhotogrammetryProjectDeliveryHistory
     internal sealed record SavedDelivery(PhotogrammetryDeliveryVersion Version, string? CanonicalFile,
         IEnumerable<PhotogrammetryDeliveryExport> Exports);
 
-    public static async Task PublishGridAsync(PhotogrammetryProject project, OpenSfmSurfaceRun run, CancellationToken token)
+    // Keep legacy ledger rows for traceability. Export requires both the currently reviewed run and its applied transform.
+    public static async Task<IReadOnlyList<PhotogrammetryDeliveryVersion>> ExportableVersionsAsync(PhotogrammetryProject project,
+        CancellationToken token = default)
     {
-        if (run.Receipt.State != OpenSfmSurfaceState.Review || run.Receipt.ProjectId != project.Id)
-            throw new InvalidDataException("Complete a current verified surface run before storing a version.");
-        string lockPath = OpenSfmSurfaceSession.OwnedFile(FolderFor(project), $"{project.Name}/surface-processing.lock");
-        await using var surfaceLock = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var versions = await VersionsAsync(project, token).ConfigureAwait(false);
+        if (!versions.Any(item => item.ProjectId == project.Id && item.Frame is ("Registered Grid" or "Local Site")))
+            return [];
         await project.VerifySavedRevisionAsync(token).ConfigureAwait(false);
-        run = await PhotogrammetryDeliverables.VerifyCurrentAsync(project, run.Receipt.Stage, run, token).ConfigureAwait(false);
-        var products = PhotogrammetryDeliverables.GetSurfaceProducts(run);
-        string revision = Path.GetFileName(run.DirectoryPath);
-        if (products.IsTiled)
-        {
-            foreach (var set in products.Files.GroupBy(file => file.Kind, StringComparer.Ordinal))
-            {
-                var tiles = set.Select(file => new PhotogrammetryDeliverables.DeliveryTile(file.Name,
-                    OpenSfmSurfaceSession.OwnedFile(run.DirectoryPath, file.RelativePath), file.Sha256)).ToArray();
-                await StoreTileSetAsync(project, tiles, set.Key + " tiles", "Grid", revision, token).ConfigureAwait(false);
-            }
-            return;
-        }
-        foreach (var file in products.Files)
-            await StoreAsync(project, OpenSfmSurfaceSession.OwnedFile(run.DirectoryPath, file.RelativePath), file.Sha256,
-                file.Kind, "Grid", revision, token).ConfigureAwait(false);
+        var status = await OpenSfmSurfaceSession.StatusAsync(project, token).ConfigureAwait(false);
+        var fit = await PhotogrammetryRegisteredDeliverables.CurrentShiftAsync(project, status.Step1, token).ConfigureAwait(false);
+        if (fit is null)
+            return [];
+        return versions.Where(row => IsCurrentDelivery(project, row, fit, status)).ToArray();
     }
+
+    internal static bool IsCurrentDelivery(PhotogrammetryProject project, PhotogrammetryDeliveryVersion row,
+        PhotogrammetryGcpSiteAppliedRegistration fit, OpenSfmSurfaceStatus status)
+    {
+        if (row.ProjectId != project.Id || !Path.GetFileName(project.Path).Equals(row.ProjectFile, StringComparison.OrdinalIgnoreCase) ||
+            row.Frame != (fit.IsLocalSite ? "Local Site" : "Registered Grid") || !fit.MatchesStep1(status.Step1))
+            return false;
+        var products = row.Kind switch
+        {
+            "Dense cloud" or "Compressed dense cloud" or "Dense cloud tiles" or "Compressed dense cloud tiles" => status.Step2,
+            "Orthomosaic" or "DSM" or "Orthomosaic tiles" or "DSM tiles" => status.Step3,
+            _ => null
+        };
+        string? revision = row.Kind == "Calibrated camera centres" && status.Step1?.Receipt.GridCameraCsvSha256 is not null
+            ? "Cameras" : products?.Receipt.State == OpenSfmSurfaceState.Review ? Path.GetFileName(products.DirectoryPath) : null;
+        return revision is not null && row.SourceRevision == PhotogrammetryRegisteredDeliverables.Lineage(revision, fit);
+    }
+
+    // Retain the former API to fail closed for older callers. The unshifted grid is reconstruction input only.
+    public static Task PublishGridAsync(PhotogrammetryProject project, OpenSfmSurfaceRun run, CancellationToken token) =>
+        Task.FromException(new InvalidOperationException(PhotogrammetryRegisteredDeliverables.PendingShift));
 
     internal static async Task<PhotogrammetryDeliveryVersion> StoreAsync(PhotogrammetryProject project, string source,
         string sha, string kind, string frame, string revision, CancellationToken token)
@@ -177,6 +188,17 @@ public static class PhotogrammetryProjectDeliveryHistory
     {
         string parent = FolderFor(project);
         string absolute = Path.GetFullPath(destination);
+        await project.VerifySavedRevisionAsync(token).ConfigureAwait(false);
+        string workspace = OpenSfmSurfaceSession.OwnedFile(parent, project.Name);
+        string controlDirectory = OpenSfmSurfaceSession.OwnedFile(workspace, "00_Project");
+        Directory.CreateDirectory(controlDirectory);
+        // Stabilize the surface lineage and fitted marks for the entire copy, including large tile sets.
+        await using var surfaceLock = new FileStream(Path.Combine(workspace, "surface-processing.lock"),
+            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        await using var projectLock = new FileStream(Path.Combine(controlDirectory, "rtk-manifest.lock"),
+            FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        if (!(await ExportableVersionsAsync(project, token).ConfigureAwait(false)).Contains(selected))
+            throw new InvalidDataException("Only a current shifted delivery from this project may be exported. Review the GCP registration.");
         await using var indexLock = Lock(parent);
         var history = await LoadAsync(parent, token).ConfigureAwait(false);
         if (!history.Versions.Contains(selected))
@@ -376,9 +398,17 @@ public static class PhotogrammetryProjectDeliveryHistory
             html.Append($"<li><a href='{Link(file)}'>{Escape(file)}</a></li>");
         html.Append("</ul><h2>Stored deliverable versions</h2><table><tr><th>Revision</th><th>Stored UTC</th><th>Project</th><th>Frame</th><th>Product</th><th>Processing revision</th><th>Stored file</th></tr>");
         foreach (var entry in history.Versions.Reverse())
+        {
+            if (entry.Frame == "Grid")
+            {
+                html.Append($"<tr><td>{entry.Stamp}</td><td>{entry.StoredUtc:u}</td><td>{Escape(entry.ProjectFile)}</td>" +
+                    $"<td>Grid · archived</td><td>{Escape(entry.Kind)}</td><td>{Escape(entry.SourceRevision)}</td><td>Unshifted · export disabled</td></tr>");
+                continue;
+            }
             html.Append($"<tr><td>{entry.Stamp}</td><td>{entry.StoredUtc:u}</td><td>{Escape(entry.ProjectFile)}</td><td>{Escape(entry.Frame)}</td>" +
                 $"<td>{Escape(entry.Kind)}</td><td>{Escape(entry.SourceRevision)}</td><td><a href='{Link(entry.RelativePath)}{(entry.IsTileSet ? "/" : "")}' title='{Escape(entry.Sha256)}'>{Escape(entry.RelativePath)}</a>" +
                 (entry.IsTileSet ? $" · {entry.TileCount} tiles · <a href='{Link(entry.RelativePath)}/{PhotogrammetryDeliverables.TileManifestName}'>Tile inventory</a>" : "") + "</td></tr>");
+        }
         html.Append("</table><h2>Exported copies</h2><table><tr><th>Revision</th><th>Exported UTC</th><th>Filename</th><th>Destination</th></tr>");
         foreach (var export in history.Exports.Reverse())
             html.Append($"<tr><td>{Escape(export.Stamp)}</td><td>{export.ExportedUtc:u}</td><td>{Escape(Path.GetFileName(export.Destination))}</td><td>{Escape(export.Destination)}</td></tr>");

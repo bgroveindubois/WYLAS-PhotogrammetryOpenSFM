@@ -13,7 +13,7 @@ pwsh -File .\tools\course\synthetic\New-CourseFlight.ps1 -AppRoot C:\Photo -Outp
 | 0 (default) | Twelve original synthetic JPEGs in `photos`, SHA-256 inventory in `synthetic-flight.json`, project `SyntheticCourse.pwylas` with all twelve included. |
 | 1 | Sparse reconstruction using all twelve cameras. The probe reports sparse point count and mean reprojection error in pixels. |
 | 2 | Accept the generated Step 1 cameras for this test, solve depth with a 640-pixel limit, and verify Step 2 artifacts. Requires a compatible OpenCL GPU. |
-| 3 | Accept the generated dense result, produce the DSM and orthomosaic with a 0.2 metre pixel target and save a linked `SyntheticTerrain.wylas` with the twelve photo references for Episode 2. |
+| 3 | Accept the generated dense result, produce the DSM and orthomosaic with a 0.2 metre pixel target and check that delivery is blocked until a synthetic shift is applied, export SyntheticRegistered.las and save a linked `SyntheticTerrain.wylas` with the twelve photo references for Episode 2. |
 
 The script uses the core DLL from your local application and checks its fingerprint before running. It uses two processing threads, full-resolution tie point extraction, RTK neighbour matching and the fixed camera centre worker. Use the project file to review the results in the desktop application. The output also includes the probe's local .NET build artifacts in `probe-build`. Leave that working folder outside your repository. A failed run keeps its diagnostics. Re-run with a new output folder.
 
@@ -22,3 +22,5 @@ The deterministic scene uses seed 51027, a multiscale noise texture with coloure
 The texture, GPS tags and standard deviations all come from the generator. The test uses an ideal perspective lens and omits factory calibration. The images are unsuitable as camera-library evidence. Two trials with the same local runtime produced identical photo inventories. Compare the saved manifests to check repeatability of generation. Project IDs, run timestamps and processing paths are specific to each trial.
 
 Coordinate agreement against those synthetic priors is a software diagnostic. Independent positional accuracy requires separate withheld survey control.
+
+The shift is derived from the model itself. It checks product handling only. Keep survey control independent when testing a real site.

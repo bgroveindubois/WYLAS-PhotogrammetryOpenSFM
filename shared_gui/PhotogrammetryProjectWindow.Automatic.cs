@@ -283,7 +283,7 @@ internal sealed partial class PhotogrammetryProjectWindow
         string review = await result.VerifyReviewAsync(token);
         string summary = $"Imagery results ready. {CheckpointSummary(initialReview?.Receipt)}";
         RecordImageryProgress(3, $"{summary} {SurfaceRunSummary(result)}", review);
-        status.Text = summary;
+        status.Text = HasAppliedShift ? summary : $"{summary} {ShiftNotice()}";
     }
 
     private void RecordImageryProgress(int stage, string message, string path) =>

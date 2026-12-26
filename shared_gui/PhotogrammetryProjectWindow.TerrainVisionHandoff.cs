@@ -8,7 +8,7 @@ internal sealed partial class PhotogrammetryProjectWindow
     private readonly TreeNode workDeliverablesNode = new("Step 4 · Work deliverables");
     private string? terrainVisionExecutable;
 
-    private bool CanCreateTerrainVisionProject => current?.RtkIntake is not null &&
+    private bool CanCreateTerrainVisionProject => HasAppliedShift && current?.RtkIntake is not null &&
         initialReview?.HasTerrainVisionExport == true && CanOpenSurfaceReview(surfaceStatus?.Step2) &&
         CanOpenSurfaceReview(surfaceStatus?.Step3) && !HasTiledSurfaceDelivery;
 
@@ -28,11 +28,12 @@ internal sealed partial class PhotogrammetryProjectWindow
         workDeliverablesNode.Text = CanCreateTerrainVisionProject ? "Step 4 · Work deliverables · Ready" : "Step 4 · Work deliverables";
         workDeliverablesNode.Tag = CanCreateTerrainVisionProject
             ? "Right-click to create a Terrain Vision project or open project info and export history."
+            : !HasAppliedShift ? ShiftNotice()
             : HasTiledSurfaceDelivery ? "Open the tile folders from Results. The automatic Terrain Vision handoff uses a single LAS and orthomosaic."
             : initialReview?.Receipt.TerrainVision?.Issue ?? "Complete Steps 1–3 with a verified camera bundle to create a Terrain Vision project.";
     }
 
-    private Task CreateTerrainVisionProjectAsync(bool registered = false)
+    private Task CreateTerrainVisionProjectAsync()
     {
         if (current is not { } project || IsWorkspaceBusy || !CanCreateTerrainVisionProject)
             return Task.CompletedTask;
@@ -42,7 +43,7 @@ internal sealed partial class PhotogrammetryProjectWindow
             Title = "Create WYLAS Terrain Vision project", Filter = "WYLAS Terrain Vision project (*.wylas)|*.wylas",
             DefaultExt = "wylas", AddExtension = true, CheckPathExists = true,
             InitialDirectory = Path.GetDirectoryName(project.Path),
-            FileName = project.Name + (registered ? " - Registered.wylas" : " - Terrain.wylas"),
+            FileName = project.Name + " - Registered.wylas",
             OverwritePrompt = false
         };
         if (target.ShowDialog(TopLevelControl ?? this) != DialogResult.OK)
@@ -64,7 +65,7 @@ internal sealed partial class PhotogrammetryProjectWindow
         string path = target.FileName;
         return RunAsync("Verifying cameras, original photos and surface products…", async token =>
         {
-            var result = await TerrainVisionProjectHandoff.CreateAsync(project, path, registered, token);
+            var result = await TerrainVisionProjectHandoff.CreateAsync(project, path, registered: true, token);
             status.Text = $"Terrain Vision project saved with {result.MatchedPhotos:N0} matched photos · {result.ProjectPath}";
             audit.AppendText($"\r\nTerrain Vision project · {result.ProjectPath}");
             string? launchIssue = null;

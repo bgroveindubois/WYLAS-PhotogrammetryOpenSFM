@@ -29,18 +29,24 @@ public static class PhotogrammetryDeliverables
         path.StartsWith(CloudTiles, StringComparison.Ordinal) || path.StartsWith(DsmTiles, StringComparison.Ordinal) ||
         path.StartsWith(OrthoTiles, StringComparison.Ordinal)) == true;
 
-    /// <summary>Returns the current publication file or tile folder when present.</summary>
+    /// <summary>Only registered, verified current surfaces can be offered as deliverables. Legacy grid journals are archival.</summary>
     public static async Task<string?> PublishedPathAsync(PhotogrammetryProject project, int stage,
         CancellationToken token = default)
     {
-        var current = await FindSurfaceAsync(project, stage, token).ConfigureAwait(false);
-        if (current?.Receipt.State != OpenSfmSurfaceState.Review)
+        _ = ProductForStage(stage);
+        var status = await OpenSfmSurfaceSession.StatusAsync(project, token).ConfigureAwait(false);
+        var run = stage == 2 ? status.Step2 : status.Step3;
+        if (run?.Receipt.State != OpenSfmSurfaceState.Review ||
+            await PhotogrammetryRegisteredDeliverables.CurrentShiftAsync(project, status.Step1, token).ConfigureAwait(false) is not { } fit)
             return null;
-        if (IsTiled(current))
-            return await PublishedTilePathAsync(project, current, token).ConfigureAwait(false);
-        if (await PublishedRevisionAsync(project, stage, token).ConfigureAwait(false) != Path.GetFileName(current.DirectoryPath))
+        string directory = OpenSfmSurfaceSession.OwnedFile(
+            PhotogrammetryRegisteredDeliverables.DirectoryFor(project, fit), Path.GetFileName(run.DirectoryPath));
+        if (!Directory.Exists(directory))
             return null;
-        return OpenSfmSurfaceSession.OwnedFile(DirectoryFor(project), ProductForStage(stage).FileName);
+        await PhotogrammetryRegisteredDeliverables.VerifySurfaceAsync(directory, run, fit, token).ConfigureAwait(false);
+        if ((await PhotogrammetryRegisteredDeliverables.CurrentShiftAsync(project, status.Step1, token).ConfigureAwait(false))?.Id != fit.Id)
+            throw new InvalidDataException(PhotogrammetryRegisteredDeliverables.StaleShift);
+        return IsTiled(run) ? directory : OpenSfmSurfaceSession.OwnedFile(directory, ProductForStage(stage).FileName);
     }
 
     /// <summary>Reads the existing merged publication's source revision from its ownership journal.</summary>
@@ -61,35 +67,12 @@ public static class PhotogrammetryDeliverables
     {
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(exactRun);
-        var (fileName, artifact) = ProductForStage(stage);
-        string projectDirectory = Path.GetDirectoryName(project.Path)!;
-        string directory = OpenSfmSurfaceSession.OwnedFile(projectDirectory, $"{project.Name}/Deliverables");
-        string lockPath = OpenSfmSurfaceSession.OwnedFile(projectDirectory, $"{project.Name}/surface-processing.lock");
-        token.ThrowIfCancellationRequested();
-        await using var projectLock = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        _ = ProductForStage(stage);
         await project.VerifySavedRevisionAsync(token).ConfigureAwait(false);
-        var current = await VerifyCurrentAsync(project, stage, exactRun, token).ConfigureAwait(false);
-        var products = GetSurfaceProducts(current);
-        Directory.CreateDirectory(directory);
-        async Task VerifyCurrentRevision(CancellationToken ct)
-        {
-            await project.VerifySavedRevisionAsync(ct).ConfigureAwait(false);
-            await RequireCurrentAsync(project, stage, current, ct).ConfigureAwait(false);
-        }
-
-        if (products.IsTiled)
-        {
-            var files = TileFiles(current, products);
-            string destination = TileDestination(project, current);
-            await PublishTileFolderAsync(destination, CreateTileManifest(project.Id, Path.GetFileName(current.DirectoryPath),
-                files, current.Receipt.ReportSha256), files, token, VerifyCurrentRevision).ConfigureAwait(false);
-            return destination;
-        }
-
-        string source = OpenSfmSurfaceSession.OwnedFile(current.DirectoryPath, artifact);
-        var origin = new Origin(Path.GetFileName(current.DirectoryPath), current.Receipt.ReportSha256!,
-            current.Receipt.Artifacts![artifact]);
-        return await PublishCopyAsync(directory, fileName, source, project.Id, origin, VerifyCurrentRevision, token).ConfigureAwait(false);
+        await VerifyCurrentAsync(project, stage, exactRun, token).ConfigureAwait(false);
+        // The registration worker is the only code allowed to promote processing artifacts.
+        return await PublishedPathAsync(project, stage, token).ConfigureAwait(false)
+            ?? throw new InvalidOperationException(PhotogrammetryRegisteredDeliverables.PendingShift);
     }
 
     internal static async Task<OpenSfmSurfaceRun> VerifyCurrentAsync(PhotogrammetryProject project, int stage,
@@ -216,25 +199,6 @@ public static class PhotogrammetryDeliverables
         }
     }
 
-    private static string TileDestination(PhotogrammetryProject project, OpenSfmSurfaceRun run)
-    {
-        string folder = run.Receipt.Stage == 2 ? "Dense Tiles" : "Raster Tiles";
-        return OpenSfmSurfaceSession.OwnedFile(Path.GetDirectoryName(project.Path)!,
-            $"{project.Name}/Deliverables/{folder}/{Path.GetFileName(run.DirectoryPath)}");
-    }
-
-    private static async Task<string?> PublishedTilePathAsync(PhotogrammetryProject project, OpenSfmSurfaceRun run, CancellationToken token)
-    {
-        string destination = TileDestination(project, run);
-        string marker = OpenSfmSurfaceSession.OwnedFile(destination, TileManifestName);
-        if (!File.Exists(marker))
-            return null;
-        var files = TileFiles(run, GetSurfaceProducts(run));
-        var manifest = CreateTileManifest(project.Id, Path.GetFileName(run.DirectoryPath), files, run.Receipt.ReportSha256);
-        return await OpenSfmSurfaceSession.HashAsync(marker, token).ConfigureAwait(false) == TileManifestSha256(manifest) &&
-            HasPublishedTileFiles(destination, manifest) ? destination : null;
-    }
-
     private static bool HasPublishedTileFiles(string directory, TileManifest manifest)
     {
         var names = manifest.Files.Select(file => file.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -242,9 +206,6 @@ public static class PhotogrammetryDeliverables
             Directory.EnumerateFiles(directory).Where(path => Path.GetExtension(path).ToLowerInvariant() is ".las" or ".laz" or ".tif")
                 .All(path => names.Contains(Path.GetFileName(path)));
     }
-
-    private static DeliveryTile[] TileFiles(OpenSfmSurfaceRun run, SurfaceProducts products) => products.Files.Select(file =>
-        new DeliveryTile(file.Name, OpenSfmSurfaceSession.OwnedFile(run.DirectoryPath, file.RelativePath), file.Sha256)).ToArray();
 
     internal static TileManifest CreateTileManifest(Guid projectId, string revision, IReadOnlyList<DeliveryTile> files,
         string? reviewSha256 = null)

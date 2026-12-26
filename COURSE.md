@@ -50,7 +50,7 @@ Use a fresh exercise folder. The generator writes fictional images on your compu
 1. On the map, compare the 12 camera locations with the admitted photo count.
 2. In **Processing → Processing options**, inspect feature scale, camera lock, depth selection, ortho target and resource limits. A 1× GSD target can request full-resolution depth when adaptive detail is enabled. Use fixed detail to choose the depth workload explicitly.
 3. For the automatic Episode 2 handoff, enable both merge choices in **Exports** before starting Steps 2 and 3. The generated Step 3 exercise uses these merged products automatically. Large projects can leave both choices clear to export separate batches for manual import. A small block can produce one batch. Review and accept the camera solution before Step 2, then review the cloud before Step 3.
-4. In **Results → Open deliverables**, identify the LAS, DSM and colour orthomosaic. In QGIS, build a virtual raster from just the colour tiles, and another from the elevations. Record the actual delivered spacing and units.
+4. Review and apply a surveyed site shift before delivery. The automatic exercise uses a fictional self-projected control to test the delivery gates. It supplies no independent accuracy evidence. In **Results → Open deliverables**, identify the LAS, DSM and colour orthomosaic. In QGIS, build a virtual raster from just the colour tiles, and another from the elevations. Record the actual delivered spacing and units.
 
 For real work, start with original supported DJI Matrice 4E RTK JPEGs. Confirm the project CRS, input datum, epoch, height reference, geoid and foot definition. Use independently surveyed, withheld checkpoints to score the result. Marked fitting points and synthetic image residuals cannot establish field accuracy.
 
@@ -72,3 +72,11 @@ The portable build can use .NET runtime packages from NuGet. Your Windows graphi
 ## Optional tools
 
 An optional [NCAT builder](tools/course/Install-CourseNcat.ps1) supports the Arizona West cross-check using a locally installed pinned JDK. The synthetic exercise uses GDAL/PROJ. The course source does not supply the independent Potree, PPK or Java binary packs. Keep work folders and generated reports off GitHub. When reporting an issue send the failing step, software version and redacted error text only.
+
+## Field checks
+
+Check **Full Brown** and **Lock camera geolocation** under Step 1 for eligible RTK originals. Review the lens status. Keep each flight separate. The fit needs at least twelve registered views per flight and camera mode with valid uncorrected metadata and adequate overlap. Existing approved fixed optics take priority. Confirm the base and vertical reference before locking positions.
+
+A fuzzy or doubled pavement surface can persist even when the camera centers are locked. Review a thin cross section on hard ground along and across the flight strips. Remove the surface slope before comparing thickness. A translation cannot remove a thick band. Check independent surveyed points separately. Fine raster spacing and low image residuals alone cannot qualify a survey.
+
+Review your marks and choose **Apply shift** before exporting. Use the latest registered products in Results. Changes to the fitted marks or calibration can put exports back on hold. Keep earlier exports and processing inputs out of your delivery folder. Leave the linked project and original images together for Terrain Vision, which applies the recorded site placement once.

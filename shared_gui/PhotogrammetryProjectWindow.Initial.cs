@@ -167,7 +167,7 @@ internal sealed partial class PhotogrammetryProjectWindow
         await RunStep1Async();
         WriteStep1ProgressSmokeTrace(outputDirectory);
         return Step1ProgressReachedReview && surfaceStatus is { Step2: null, Step3: null } && runDense.Enabled &&
-            initialReview is { Receipt: { CameraProfile: OpenSfmCameraProfile.AdjustedPerspective,
+            initialReview is { Receipt: { CameraProfile: OpenSfmCameraProfile.AdjustedPerspective or OpenSfmCameraProfile.AutoRtkFlightBrown,
                 State: OpenSfmStep1State.AwaitingCheckpoints, WithheldInputsSupplied: false } } review &&
             review.Receipt.TiePointProfile == profile && review.Receipt.ExactCameraPositionTrial == expectCameraLock &&
             (step1ExactCameraPositionNode.Parent == initialNode) == expectCameraLock &&
@@ -275,6 +275,7 @@ internal sealed partial class PhotogrammetryProjectWindow
             ? $"{receipt.CameraCount:N0} of {receipt.ExpectedCameraCount:N0} cameras"
             : $"{receipt.CameraCount:N0} cameras";
         string summary = $"{InitialCaption(receipt.State)} · {coverage} · {receipt.SparsePointCount:N0} sparse points";
+        if (receipt.FlightLensStatus is { } flightFit) summary += " · " + flightFit;
         if (receipt.CameraProfile == OpenSfmCameraProfile.DjiFactoryBrownFixedTrial)
             summary += " · Fixed DJI Brown trial";
         if (receipt.CameraProfile == OpenSfmCameraProfile.DjiFactoryBrownAdjustedTrial)
@@ -391,6 +392,7 @@ internal sealed partial class PhotogrammetryProjectWindow
                 OpenSfmTiePointProfile.RtkNeighbourPairs24Features8000];
         private Step1Plan? legacyPlan;
         private readonly FlightCalibrationSettings? calibrationProfiles;
+        private readonly CheckBox brownAuto = new() { Text = "Full Brown · estimate a new lens per flight with RTK locked", AutoSize = true };
 
         public string? Checkpoints => checkpoints.Text.Length == 0 || PnezdCheckpoints is not null ? null : checkpoints.Text;
         public OpenSfmPnezdCheckpoints? PnezdCheckpoints { get; private set; }
@@ -407,6 +409,8 @@ internal sealed partial class PhotogrammetryProjectWindow
             TiePointProfile = TiePointProfile,
             PnezdCheckpoints = PnezdCheckpoints,
             ExactCameraPositionTrial = lockCameraGeolocation.Checked,
+            CameraProfile = legacyPlan?.CameraProfile ?? (brownAuto.Checked && brownAuto.Enabled
+                ? OpenSfmCameraProfile.AutoRtkFlightBrown : OpenSfmCameraProfile.AdjustedPerspective),
             FeatureResolution = FeatureResolutions[featureResolution.SelectedIndex],
             CalibrationProfiles = calibrationProfiles
         };
@@ -433,6 +437,8 @@ internal sealed partial class PhotogrammetryProjectWindow
             legacyPlan = definition?.UsesLegacyProcessing() == true ? definition : null;
             calibrationProfiles = definition?.CalibrationProfiles;
             lockCameraGeolocation.Checked = definition?.ExactCameraPositionTrial ?? cameraLockAvailable;
+            brownAuto.Checked = definition?.CameraProfile == OpenSfmCameraProfile.AutoRtkFlightBrown ||
+                definition is null && cameraLockAvailable;
             openedLimits = definition?.Limits ?? Step1Plan.Default.Limits;
             string horizontalCaption = $"Horizontal limit ({PhotoUnits.UnitLabel(horizontalUnit)})";
             string upCaption = $"Absolute Up limit ({PhotoUnits.UnitLabel(heightUnit)})";
@@ -469,6 +475,10 @@ internal sealed partial class PhotogrammetryProjectWindow
             Add("Camera geolocation", geolocation, 3);
             var lockOptions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.TopDown };
             lockOptions.Controls.Add(lockCameraGeolocation);
+            lockOptions.Controls.Add(brownAuto);
+            brownAuto.CheckedChanged += (_, _) => EditorChanged?.Invoke(this, EventArgs.Empty);
+            lockOptions.Controls.Add(new Label { AutoSize = true, MaximumSize = new(497, 0), ForeColor = DesktopTheme.SecondaryText,
+                Text = "At least 12 verified wide originals per flight and sensor. Approved lenses take priority. Review the Step 1 lens report." });
             lockOptions.Controls.Add(new Label
             {
                 AutoSize = true, ForeColor = DesktopTheme.SecondaryText, MaximumSize = new(530, 0),
@@ -599,6 +609,9 @@ internal sealed partial class PhotogrammetryProjectWindow
         private void SwitchToStandardProcessing()
         {
             legacyPlan = null;
+            // Rejoin the new-plan optics only on explicit migration, retaining the saved position lock.
+            brownAuto.Checked = lockCameraGeolocation.Checked && cameraLockAvailable &&
+                calibrationProfiles is not { Choices.Length: > 0 };
             UpdateCameraOptions();
             EditorChanged?.Invoke(this, EventArgs.Empty);
         }
@@ -619,6 +632,8 @@ internal sealed partial class PhotogrammetryProjectWindow
             legacyNotice.Visible = legacyPlan is not null;
             tiePointFilter.Enabled = legacyPlan?.HasStandardMatching() != false;
             lockCameraGeolocation.Enabled = cameraLockAvailable || lockCameraGeolocation.Checked;
+            brownAuto.Enabled = legacyPlan is null && lockCameraGeolocation.Checked && cameraLockAvailable &&
+                calibrationProfiles is not { Choices.Length: > 0 };
             UpdateMatchingHelp();
         }
 

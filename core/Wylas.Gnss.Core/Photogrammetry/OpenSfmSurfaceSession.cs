@@ -40,7 +40,7 @@ public sealed record OpenSfmSurfaceRun(string DirectoryPath, OpenSfmSurfaceRecei
             if (await OpenSfmSurfaceSession.HashAsync(OpenSfmSurfaceSession.OwnedFile(DirectoryPath, path), token)
                     .ConfigureAwait(false) != expected)
                 throw new InvalidDataException($"A surface review artifact changed after processing. {path}");
-        return file;
+        return await OpenSfmSurfaceSession.ReviewForDisplayAsync(this, file, token).ConfigureAwait(false);
     }
 }
 
@@ -746,6 +746,33 @@ public static partial class OpenSfmSurfaceSession
         finally { File.Delete(temp); }
     }
 
+    // Earlier reports linked directly to engine surfaces. Keep their sealed bytes and receipt hashes intact.
+    // Rebuild a separate, non-authoritative display from the verified evidence only for those revisions.
+    internal static async Task<string> ReviewForDisplayAsync(OpenSfmSurfaceRun run, string verifiedReport, CancellationToken token)
+    {
+        string original = await File.ReadAllTextAsync(verifiedReport, token).ConfigureAwait(false);
+        if (!original.Contains("<li><a href=", StringComparison.OrdinalIgnoreCase))
+            return verifiedReport;
+
+        byte[] preview = Encoding.UTF8.GetBytes(BuildReport(run.Receipt));
+        string sha = Convert.ToHexStringLower(SHA256.HashData(preview));
+        string output = OwnedFile(run.DirectoryPath, $"review-only-{sha}.html");
+        if (!File.Exists(output))
+        {
+            string staging = Path.Combine(run.DirectoryPath, $".review-{Guid.NewGuid():N}.tmp");
+            try
+            {
+                await File.WriteAllBytesAsync(staging, preview, token).ConfigureAwait(false);
+                try { File.Move(staging, output); }
+                catch (IOException) when (File.Exists(output)) { /* Another reader produced this preview. Verify below. */ }
+            }
+            finally { File.Delete(staging); }
+        }
+        if (await HashAsync(output, token).ConfigureAwait(false) != sha)
+            throw new InvalidDataException("The review-only surface preview changed. Keep the original report and verify the revision.");
+        return output;
+    }
+
     private static string BuildReport(OpenSfmSurfaceReceipt receipt)
     {
         string title = receipt.Stage == 2 ? "Step 2 dense point cloud" : "Step 3 surface model and orthomosaic";
@@ -769,12 +796,14 @@ public static partial class OpenSfmSurfaceSession
                 text.Append("</ul>");
             }
         }
-        text.Append("<ul>");
+        text.Append("<h2>Surface quality and delivery</h2>")
+            .Append("<p>Fuzzy edges or a thick band of points can hide height errors. Check cross sections across pavement, ")
+            .Append("curbs and other distinct edges. A site shift moves the whole model together. It cannot sharpen blurry imagery ")
+            .Append("or remove scatter. Check independent surveyed points before relying on elevations.</p>")
+            .Append("<p>These are internal processing files. Apply a current GCP shift or site registration, then open ")
+            .Append("Deliverables to use the shifted products.</p><ul>");
         foreach (string product in receipt.Artifacts!.Keys.Order(StringComparer.Ordinal))
-        {
-            string link = string.Join('/', product.Split('/').Select(Uri.EscapeDataString));
-            text.Append($"<li><a href='{WebUtility.HtmlEncode(link)}'>{WebUtility.HtmlEncode(Path.GetFileName(product))}</a></li>");
-        }
+            text.Append($"<li>{WebUtility.HtmlEncode(Path.GetFileName(product))}</li>");
         text.Append("</ul>");
         if (receipt.Issue is { } issue)
             text.Append($"<p>{WebUtility.HtmlEncode(issue)}</p>");

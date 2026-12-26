@@ -22,7 +22,7 @@ public sealed record PotreePreview(string Directory, string SourceSha256, long P
         string converter, CancellationToken token = default)
     {
         if (Path.GetExtension(version.RelativePath).ToLowerInvariant() is not (".las" or ".laz") ||
-            !(await PhotogrammetryProjectDeliveryHistory.VersionsAsync(project, token).ConfigureAwait(false)).Contains(version))
+            !(await PhotogrammetryProjectDeliveryHistory.ExportableVersionsAsync(project, token).ConfigureAwait(false)).Contains(version))
             throw new InvalidDataException("Select a verified LAS or LAZ from project delivery history.");
         string exe = Path.GetFullPath(converter);
         if (await OpenSfmSurfaceSession.HashAsync(exe, token).ConfigureAwait(false) != ConverterSha256)

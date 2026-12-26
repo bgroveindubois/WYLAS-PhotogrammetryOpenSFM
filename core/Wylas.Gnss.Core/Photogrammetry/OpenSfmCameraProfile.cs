@@ -8,7 +8,8 @@ public enum OpenSfmCameraProfile
 {
     AdjustedPerspective,
     DjiFactoryBrownFixedTrial,
-    DjiFactoryBrownAdjustedTrial
+    DjiFactoryBrownAdjustedTrial,
+    AutoRtkFlightBrown
 }
 
 public enum OpenSfmTiePointProfile

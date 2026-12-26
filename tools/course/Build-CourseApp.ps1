@@ -57,7 +57,7 @@ $project = Join-Path $build 'apps/photogrammetry/Wylas.Photogrammetry.csproj'
 $destination = if ($LocalPortable) { Join-Path $root 'portable/WYLAS-PhotogrammetryOpenSFM' } else { $app }
 if ($LocalPortable -and (Test-Path -LiteralPath $destination)) { throw 'The portable folder already exists. Keep earlier builds in their own workspace.' }
 $mode = if ($LocalPortable) { @('-r','win-x64','--self-contained','true') } else { @('--self-contained','false') }
-& dotnet publish $project -c Release @mode --output $destination -p:Version=1.0.5-course.1 -p:DebugType=None -p:DebugSymbols=false -p:NuGetAudit=false -p:RestoreIgnoreFailedSources=true -p:UseSharedCompilation=false --disable-build-servers -m:1
+& dotnet publish $project -c Release @mode --output $destination -p:Version=1.0.6-course.1 -p:DebugType=None -p:DebugSymbols=false -p:NuGetAudit=false -p:RestoreIgnoreFailedSources=true -p:UseSharedCompilation=false --disable-build-servers -m:1
 if ($LASTEXITCODE -or !(Test-Path -LiteralPath "$destination/Wylas.Photogrammetry.exe")) { throw 'Windows application compilation failed.' }
 Copy-Item -LiteralPath "$repo/LICENSE","$repo/COURSE.md","$repo/THIRD_PARTY.md" -Destination $destination -Force
 if ($LocalPortable) {

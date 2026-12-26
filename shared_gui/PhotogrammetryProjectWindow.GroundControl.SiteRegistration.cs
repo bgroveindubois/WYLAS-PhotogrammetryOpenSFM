@@ -239,7 +239,7 @@ internal sealed partial class PhotogrammetryProjectWindow
             int qcScored = fit.Residuals.Count(row => row.Point.IsQcCheck && row.Residual is not null);
             string checks = qcCount > 0 ? $" QC checks scored {qcScored:N0}/{qcCount:N0}." : "";
             fitStatus.Text = fit.Issue ?? $"{fit.IncludedCount:N0} of {measurements.Points.Count - qcCount:N0} fitting GCPs used.{checks} " +
-                "Applying this fit creates registered LAS/LAZ, DSM and orthomosaic copies as available. Original runs are retained.";
+                "Applying this fit releases shifted LAS/LAZ, DSM and orthomosaic products as they become available. Original runs stay internal.";
             apply.Enabled = fit.Transform is not null;
         }
 

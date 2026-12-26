@@ -11,29 +11,14 @@ internal sealed partial class PhotogrammetryProjectWindow
             return;
         await RunAsync("Finding the project deliverables…", async token =>
         {
-            var results = await OpenSfmSurfaceSession.StatusAsync(project, token);
-            var notices = new List<string>();
-            foreach (var run in new[] { results.Step2, results.Step3 })
-            {
-                if (run is null || !CanOpenSurfaceReview(run) ||
-                    await PhotogrammetryDeliverables.PublishedPathAsync(project, run.Receipt.Stage, token) is not null)
-                    continue;
-                if (await PublishSurfaceDeliverableAsync(project, run, token, publishRegistration: false) is { } issue)
-                    notices.Add(issue);
-            }
-            if (!CanOpenSurfaceReview(results.Step3) &&
-                await PhotogrammetryDeliverables.PublishedRevisionAsync(project, 3, token) is not null)
-                notices.Add("The published orthomosaic is from an earlier run. Finish the current Step 3 to update the delivery.");
-            if (!CanOpenSurfaceReview(results.Step2) &&
-                await PhotogrammetryDeliverables.PublishedRevisionAsync(project, 2, token) is not null)
-                notices.Add("The published point cloud is from an earlier run. Finish the current Step 2 to update the delivery.");
-
             string directory = await PhotogrammetryRegisteredDeliverables.PublishAsync(project, initialRuntime, token)
-                ?? PhotogrammetryDeliverables.DirectoryFor(project);
-            if (groundControl?.SiteRegistration is { } registration && !registration.MatchesStep1(results.Step1))
-                notices.Add("The saved GCP fit belongs to an earlier Step 1 run. Preview and apply a new fit for this reconstruction.");
-            if (!Directory.Exists(directory))
-                throw new IOException(notices.Count > 0 ? notices[0] : "Complete Step 2 or Step 3 to create project deliverables.");
+                ?? throw new InvalidOperationException(ShiftNotice());
+            var notices = new List<string>();
+            var results = await OpenSfmSurfaceSession.StatusAsync(project, token);
+            if (!CanOpenSurfaceReview(results.Step2))
+                notices.Add("Complete the current Step 2 to publish a shifted point cloud.");
+            if (!CanOpenSurfaceReview(results.Step3))
+                notices.Add("Complete the current Step 3 to publish shifted rasters.");
             if (!smokeMode)
             {
                 if (notices.Count > 0)
@@ -53,34 +38,37 @@ internal sealed partial class PhotogrammetryProjectWindow
         audit.AppendText($"\r\n{frame} registration · {path ?? Path.Combine(Path.GetDirectoryName(project.Path)!, "000_PhotogrammetryProjectInfo.html")}");
     }
 
+    private bool HasAppliedShift => PhotogrammetryRegisteredDeliverables.HasCurrentShift(groundControl, initialReview);
+
+    private string ShiftNotice() => groundControl?.SiteRegistration is null
+        ? PhotogrammetryRegisteredDeliverables.PendingShift : PhotogrammetryRegisteredDeliverables.StaleShift;
+
     private async Task<string?> PublishSurfaceDeliverableAsync(PhotogrammetryProject project, OpenSfmSurfaceRun run,
-        CancellationToken token, bool publishRegistration = true)
+        CancellationToken token)
     {
         if (!CanOpenSurfaceReview(run))
             return null;
-        string previousStatus = status.Text;
         int stage = run.Receipt.Stage;
-        string name = PhotogrammetryDeliverables.IsTiled(run)
-            ? stage == 2 ? "Point-cloud tiles" : "DSM and orthomosaic tiles"
-            : stage == 2 ? "Dense.las" : "Orthomosaic.tif";
-        status.Text = $"Publishing {name} to Deliverables…";
+        status.Text = $"Checking Step {stage} delivery registration…";
         try
         {
-            string path = await PhotogrammetryDeliverables.PublishAsync(project, stage, run, token);
-            status.Text = $"{name} ready in Deliverables";
-            audit.AppendText($"\r\nStep {stage} deliverable · {path}");
-            await PhotogrammetryProjectDeliveryHistory.PublishGridAsync(project, run, token);
-            if (publishRegistration && await PhotogrammetryRegisteredDeliverables.PublishAsync(project, initialRuntime, token) is { } registered)
+            // Processing may finish before the surveyor applies a shift. Keep the review and allow subsequent steps.
+            if (await PhotogrammetryRegisteredDeliverables.PublishAsync(project, initialRuntime, token) is not { } directory)
             {
-                status.Text = $"Step {stage} registered deliverables ready";
-                audit.AppendText($"\r\nStep {stage} registered deliverables · {registered}");
+                status.Text = ShiftNotice();
+                audit.AppendText($"\r\nStep {stage} · {status.Text}");
+                return null;
             }
+            string path = await PhotogrammetryDeliverables.PublishedPathAsync(project, stage, token)
+                ?? throw new InvalidDataException("The registered product is missing or belongs to another review.");
+            status.Text = $"Step {stage} shifted deliverables ready · {directory}";
+            audit.AppendText($"\r\nStep {stage} registered deliverables · {path}");
             return null;
         }
         catch (Exception error) when (IsReviewError(error))
         {
-            string issue = $"{name} could not be published. {error.Message}";
-            audit.AppendText($"\r\n{previousStatus}\r\n{issue}");
+            string issue = $"Step {stage} shifted products held. {error.Message}";
+            audit.AppendText($"\r\n{issue}");
             status.Text = issue;
             return issue;
         }
@@ -93,13 +81,10 @@ internal sealed partial class PhotogrammetryProjectWindow
         return RunAsync("Reading project delivery history…", async token =>
         {
             string index = await PhotogrammetryProjectDeliveryHistory.IndexAsync(project, token);
-            var surfaces = await OpenSfmSurfaceSession.StatusAsync(project, token);
-            foreach (var run in new[] { surfaces.Step2, surfaces.Step3 })
-                if (run is not null && CanOpenSurfaceReview(run))
-                    await PhotogrammetryProjectDeliveryHistory.PublishGridAsync(project, run, token);
-            await PhotogrammetryRegisteredDeliverables.PublishAsync(project, initialRuntime, token);
-            var versions = await PhotogrammetryProjectDeliveryHistory.VersionsAsync(project, token);
-            using var dialog = new Form { Text = "Project info and export history", ClientSize = new(1030, 475),
+            string? directory = await PhotogrammetryRegisteredDeliverables.PublishAsync(project, initialRuntime, token);
+            var versions = await PhotogrammetryProjectDeliveryHistory.ExportableVersionsAsync(project, token);
+            string heading = directory is null ? ShiftNotice() : "Project info and export history · Current registered products";
+            using var dialog = new Form { Text = heading, ClientSize = new(1030, 475),
                 MinimumSize = new(775, 350), StartPosition = FormStartPosition.CenterParent };
             var rows = new DataGridView { Dock = DockStyle.Fill, ReadOnly = true, AllowUserToAddRows = false,
                 AllowUserToDeleteRows = false, SelectionMode = DataGridViewSelectionMode.FullRowSelect, MultiSelect = false,
@@ -108,6 +93,8 @@ internal sealed partial class PhotogrammetryProjectWindow
                 rows.Columns.Add(label, label);
             rows.Columns[0].FillWeight = 62;
             rows.Columns[4].FillWeight = 185;
+            if (versions.Count == 0)
+                dialog.Text = directory is null ? ShiftNotice() : "No current registered products yet. Finish the surface reviews and open Deliverables.";
             foreach (var version in versions.Reverse())
             {
                 string product = version.IsTileSet ? $"{version.Kind} ({version.TileCount:N0} tiles)" : version.Kind;
@@ -146,7 +133,7 @@ internal sealed partial class PhotogrammetryProjectWindow
                 {
                     buttons.Controls.Remove(stop);
                     stop.Dispose();
-                    dialog.Text = "Project info and export history";
+                    dialog.Text = heading;
                     export.Enabled = newVersion.Enabled = close.Enabled = dialog.ControlBox = rows.Enabled = true;
                     potree.Enabled = CanViewLas();
                 }

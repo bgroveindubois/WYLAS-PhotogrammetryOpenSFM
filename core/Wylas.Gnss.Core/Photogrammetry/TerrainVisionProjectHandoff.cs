@@ -21,7 +21,7 @@ public static class TerrainVisionProjectHandoff
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     public static async Task<TerrainVisionHandoffResult> CreateAsync(PhotogrammetryProject project,
-        string target, bool registered = false, CancellationToken token = default)
+        string target, bool registered = true, CancellationToken token = default)
     {
         ArgumentNullException.ThrowIfNull(project);
         target = Path.GetFullPath(target);
@@ -39,14 +39,13 @@ public static class TerrainVisionProjectHandoff
             current.Step3 is not { Receipt.State: OpenSfmSurfaceState.Review } raster)
             throw new InvalidOperationException("Complete current Step 2 and Step 3 reviews before handoff.");
 
-        PhotogrammetryGcpSiteAppliedRegistration? registration = null;
-        if (registered)
-        {
-            var control = await PhotogrammetryGroundControl.OpenAsync(project, token).ConfigureAwait(false);
-            registration = control.SiteRegistration;
-            if (registration?.MatchesStep1(calibration) != true)
-                throw new InvalidOperationException("Apply a GCP registration to the current Step 1 calibration first.");
-        }
+        if (!registered)
+            throw new InvalidOperationException(PhotogrammetryRegisteredDeliverables.PendingShift);
+        var control = await PhotogrammetryGroundControl.OpenAsync(project, token).ConfigureAwait(false);
+        if (!PhotogrammetryRegisteredDeliverables.HasCurrentShift(control, calibration))
+            throw new InvalidOperationException(control.SiteRegistration is null
+                ? PhotogrammetryRegisteredDeliverables.PendingShift : PhotogrammetryRegisteredDeliverables.StaleShift);
+        var registration = control.SiteRegistration!;
 
         string cameraDirectory = await calibration.VerifyTerrainVisionExportAsync(project, token).ConfigureAwait(false);
         await dense.VerifyReviewAsync(token).ConfigureAwait(false);
@@ -84,10 +83,9 @@ public static class TerrainVisionProjectHandoff
         var orthoInfo = await ReadOrthoAsync(rawAudit, crs, token).ConfigureAwait(false);
         string cloudId = Guid.NewGuid().ToString("N");
         string orthoId = Guid.NewGuid().ToString("N");
-        var transform = registration?.Transform;
-        var placement = transform is null
-            ? new GridGround(0, 0, 0, 1, 0, 0, 0, 0)
-            : GridGround.FromRegistration(transform);
+        // Terrain applies this placement once to the internal grid inputs and the camera bundle.
+        var transform = registration.Transform;
+        var placement = GridGround.FromRegistration(transform);
         using var placementJson = JsonDocument.Parse(placement.PythonGeometry());
         var sourceSnapshot = new
         {
@@ -95,12 +93,12 @@ public static class TerrainVisionProjectHandoff
             step1_revision = Path.GetFileName(calibration.DirectoryPath),
             step2_revision = Path.GetFileName(dense.DirectoryPath), step3_revision = Path.GetFileName(raster.DirectoryPath),
             step1_camera_bundle_sha256 = cameras.Sha256, cloud_sha256 = dense.Receipt.Artifacts[denseArtifact],
-            ortho_sha256 = raster.Receipt.Artifacts![OrthoArtifact], registration_id = registration?.Id,
+            ortho_sha256 = raster.Receipt.Artifacts![OrthoArtifact], registration_id = registration.Id,
             grid_crs = crs, horizontal_unit = horizontalUnit, vertical_unit = verticalUnit,
             surface_height_reference = useGeoid ? "NAVD88 / GEOID18 CONUS" : "Ellipsoid height",
             camera_height_reference = "Ellipsoid height", camera_height_unit = horizontalUnit,
             coordinate_epoch = calibration.Receipt.CoordinateEpoch, checkpoint_review = calibration.Receipt.State.ToString(),
-            output_space = registration is null ? "grid" : "ground",
+            output_space = "ground",
             fit = transform
         };
         var cameraManifest = CameraManifest(cameras, photos, photoRoot, cloudId, orthoId, crs, horizontalUnit,
@@ -136,16 +134,15 @@ public static class TerrainVisionProjectHandoff
             var latest = await OpenSfmSurfaceSession.StatusAsync(project, token).ConfigureAwait(false);
             if (latest.Step1?.DirectoryPath != calibration.DirectoryPath || latest.Step2?.DirectoryPath != dense.DirectoryPath ||
                 latest.Step3?.DirectoryPath != raster.DirectoryPath ||
-                registration is not null && (await PhotogrammetryGroundControl.OpenAsync(project, token).ConfigureAwait(false))
-                    .SiteRegistration?.Id != registration.Id)
+                (await PhotogrammetryRegisteredDeliverables.CurrentShiftAsync(project, latest.Step1, token).ConfigureAwait(false))?.Id != registration.Id)
                 throw new InvalidDataException("The selected handoff sources changed during verification. Review the current results and try again.");
             token.ThrowIfCancellationRequested();
             File.Move(staging, target);
         }
         finally { File.Delete(staging); }
         return new(target, cloud, ortho, photos.Count, sourceSnapshot.step1_revision, sourceSnapshot.step2_revision,
-            sourceSnapshot.step3_revision, registration?.Id,
-            registration is null ? "Grid" : registration.IsLocalSite ? "Local Site" : "Registered Grid");
+            sourceSnapshot.step3_revision, registration.Id,
+            registration.IsLocalSite ? "Local Site" : "Registered Grid");
     }
 
     private static object CameraManifest(Pix4dCalibration cameras, IReadOnlyDictionary<string, RtkSourceAudit> photos,

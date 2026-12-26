@@ -6,6 +6,8 @@
   </PropertyGroup>
 <ItemGroup>
     <EmbeddedResource Include="Photogrammetry/OpenSfmCheckpointScore.py" LogicalName="Wylas.Gnss.Core.Photogrammetry.OpenSfmCheckpointScore.py" />
+    <EmbeddedResource Include="Photogrammetry/OpenSfmFlightBrown.py" LogicalName="Wylas.Gnss.Core.Photogrammetry.OpenSfmFlightBrown.py" />
+    <EmbeddedResource Include="Photogrammetry/OpenSfmLensSolver.py" LogicalName="Wylas.Gnss.Core.Photogrammetry.refit_locked_lens.py" />
     <EmbeddedResource Include="Photogrammetry/OpenSfmExactCameraPosition.py" LogicalName="Wylas.Gnss.Core.Photogrammetry.OpenSfmExactCameraPosition.py" />
     <EmbeddedResource Include="Photogrammetry/OpenSfmDenseTool.py" LogicalName="Wylas.Gnss.Core.Photogrammetry.OpenSfmDenseTool.py" />
     <EmbeddedResource Include="Photogrammetry/OpenSfmProductValidation.py" LogicalName="Wylas.Gnss.Core.Photogrammetry.OpenSfmProductValidation.py" />

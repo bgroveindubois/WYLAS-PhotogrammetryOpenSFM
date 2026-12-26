@@ -38,6 +38,7 @@ public sealed record OpenSfmInitialResult(
     internal LinearUnit? GridHorizontalUnit { get; init; }
     public string? CameraGroupsSha256 { get; init; }
     public bool? FixedCameraIntrinsics { get; init; }
+    public string? FlightLensStatus { get; init; }
 }
 
 /// <summary>Runs the pinned OpenSfM sparse stages and retains review artifacts without qualifying them.</summary>
@@ -368,6 +369,9 @@ public static partial class OpenSfmInitialWorker
             var started = DateTimeOffset.UtcNow;
             string engineWheelSha = verified.CanonicalTrialPackageDirectory is null ? WheelSha256 : CanonicalTrialWheelSha256;
             var stages = new List<StageRun>();
+            bool flightBrown = cameraProfile == OpenSfmCameraProfile.AutoRtkFlightBrown;
+            string? skipFlightFit = flightBrown ?
+                FlightFitSkip(cameraGroups ?? throw new InvalidOperationException("Flight camera identities are required."), exactCameraPositionTrial) : null;
             string? cameraGroupsSha256 = null;
             try
             {
@@ -406,6 +410,13 @@ public static partial class OpenSfmInitialWorker
                         ReportStep1(stageProgress, operation, completedStages, exactCameraPositionTrial);
                         stages.Add(await RunExactCameraPositionTrialAsync(verified, exactPackage, run, resources, token)
                             .ConfigureAwait(false));
+                        if (flightBrown && skipFlightFit is null)
+                        {
+                            ReportStep1(stageProgress, "Fitting and verifying full Brown calibration for this flight", completedStages,
+                                exactCameraPositionTrial);
+                            await FitFlightBrownAsync(verified, exactPackage, run, resources, token, stages, progress)
+                                .ConfigureAwait(false);
+                        }
                         completedStages++;
                     }
                 }
@@ -413,10 +424,31 @@ public static partial class OpenSfmInitialWorker
                 var result = InspectSparseResults(run, images, cameraGroups, criteria, out var review) with
                 {
                     CameraGroupsSha256 = cameraGroupsSha256,
-                    FixedCameraIntrinsics = cameraGroups?.FixedIntrinsics
+                    FixedCameraIntrinsics = cameraGroups?.FixedIntrinsics,
+                    FlightLensStatus = !flightBrown ? null : skipFlightFit is null ?
+                        "Full Brown refit from this run’s RTK tracks. Verify surface spread and surveyed elevations separately." :
+                        $"Flight Brown skipped · {skipFlightFit}"
                 };
                 telemetry?.ObserveVerifiedRegistration(result.UnregisteredImages, result.CameraCount);
                 var artifacts = new Dictionary<string, string>();
+                if (flightBrown)
+                {
+                    if (skipFlightFit is not null)
+                    {
+                        progress?.Report(skipFlightFit);
+                        await File.WriteAllBytesAsync(Path.Combine(run, FlightFitEvidence),
+                            JsonSerializer.SerializeToUtf8Bytes(new { Schema = 1, Status = "skipped", Reason = skipFlightFit }, Json),
+                            token).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        foreach (string name in new[] { "engine-logs/OpenSfmFlightBrown.py", "engine-logs/refit_locked_lens.py",
+                            "perspective-bootstrap/reconstruction.json", "perspective-bootstrap/camera_models.json",
+                            "perspective-bootstrap/exact-camera-position-lock.json", "brown-candidate/config.yaml" })
+                            artifacts.Add(name, await HashFileAsync(Path.Combine(run, name), token).ConfigureAwait(false));
+                    }
+                    artifacts.Add(FlightFitEvidence, await HashFileAsync(Path.Combine(run, FlightFitEvidence), token).ConfigureAwait(false));
+                }
                 foreach (string relative in new[] { "reference_lla.json", "camera_models.json", "tracks.csv",
                     "reconstruction.json", "stats/stats.json", "stats/report.pdf" })
                     artifacts.Add(relative, await HashFileAsync(Path.Combine(run, relative), token).ConfigureAwait(false));

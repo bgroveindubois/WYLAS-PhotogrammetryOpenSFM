@@ -25,6 +25,33 @@ public static class PhotogrammetryRegisteredDeliverables
         OpenSfmSurfaceSession.OwnedFile(Path.GetDirectoryName(project.Path)!,
             $"{project.Name}/Deliverables/{(registration.IsLocalSite ? "Local Site" : "Registered Grid")}/{registration.Id:N}");
 
+    public const string PendingShift = "Deliverables pending · Apply a single-point shift or site registration to the current Step 1 calibration. Unshifted surfaces stay in the processing workspace.";
+    public const string StaleShift = "Deliverables on hold · The calibration, fitted marks or QC flags changed. Review and apply the shift again.";
+
+    public static bool HasCurrentShift(PhotogrammetryGroundControl? control, OpenSfmStep1Session? calibration)
+    {
+        if (control?.SiteRegistration is not { } registration || !registration.MatchesStep1(calibration))
+            return false;
+        // A saved fit remains valuable evidence after edits, but cannot authorize a fresh export with changed inputs.
+        var marks = control.Marks.ToLookup(mark => mark.PointId);
+        var checks = control.QcFlaggedPoints.ToHashSet();
+        return registration.Fit.IncludedCount > 0 && registration.Fit.Residuals.Where(row => row.Included).All(row =>
+            !checks.Contains(row.Point.PointId) &&
+            row.Point.Evidence.SequenceEqual(marks[row.Point.PointId].OrderBy(mark => mark.ImageName, StringComparer.Ordinal)));
+    }
+
+    internal static async Task<PhotogrammetryGcpSiteAppliedRegistration?> CurrentShiftAsync(PhotogrammetryProject project,
+        OpenSfmStep1Session? calibration, CancellationToken token)
+    {
+        if (calibration is null || project.OutputReference?.HorizontalEpsg is null)
+            return null;
+        var control = await PhotogrammetryGroundControl.OpenAsync(project, token).ConfigureAwait(false);
+        return HasCurrentShift(control, calibration) ? control.SiteRegistration : null;
+    }
+
+    internal static string Lineage(string revision, PhotogrammetryGcpSiteAppliedRegistration registration) =>
+        $"{revision} / {registration.Id:N}";
+
     public static async Task<string?> PublishAsync(PhotogrammetryProject project, OpenSfmInitialRuntime? runtime,
         CancellationToken token = default)
     {
@@ -40,9 +67,10 @@ public static class PhotogrammetryRegisteredDeliverables
         await using var workLock = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         await project.VerifySavedRevisionAsync(token).ConfigureAwait(false);
         var surfaces = await OpenSfmSurfaceSession.StatusAsync(project, token).ConfigureAwait(false);
-        if (surfaces.Step1 is not { } step1 || !registration.MatchesStep1(step1))
+        if (surfaces.Step1 is not { } step1 || !HasCurrentShift(control, step1))
             return null;
 
+        control.RequireCurrent(token);
         string directory = DirectoryFor(project, registration);
         var available = new List<(string Directory, Product[] Products, bool IsTiled)>();
         if (step1.Receipt.GridCameraCsvSha256 is string cameraHash)
@@ -57,15 +85,7 @@ public static class PhotogrammetryRegisteredDeliverables
                 continue;
             var verifiedRun = await PhotogrammetryDeliverables.VerifyCurrentAsync(project, run.Receipt.Stage, run, token).ConfigureAwait(false);
             var set = PhotogrammetryDeliverables.GetSurfaceProducts(verifiedRun);
-            var products = set.Files.ToDictionary(file => file.Name, StringComparer.Ordinal);
-            available.Add((Path.GetFileName(verifiedRun.DirectoryPath), set.Files.Select(file =>
-            {
-                string kind = file.Kind switch { "DSM" => "dsm", "Orthomosaic" => "ortho", _ => "cloud" };
-                // Use the matching sealed LAS for both encodings so their registered coordinates share the same source.
-                var source = Path.GetExtension(file.Name) == ".laz" ? products[Path.ChangeExtension(file.Name, ".las")] : file;
-                return new Product(file.Name, kind, OpenSfmSurfaceSession.OwnedFile(verifiedRun.DirectoryPath, source.RelativePath),
-                    source.Sha256, file.Kind);
-            }).ToArray(), set.IsTiled));
+            available.Add((Path.GetFileName(verifiedRun.DirectoryPath), SurfaceInputs(verifiedRun, set), set.IsTiled));
         }
 
         var published = new List<string>();
@@ -73,9 +93,6 @@ public static class PhotogrammetryRegisteredDeliverables
         await WriteIndexAsync(project, registration, epsg, published, token, preservePublished: true).ConfigureAwait(false);
         if (available.Count == 0)
             return null;
-        if (runtime is null)
-            throw new InvalidOperationException("The site registration was saved. Restore the bundled worker to publish its products.");
-
         Directory.CreateDirectory(directory);
         string fitPath = OpenSfmSurfaceSession.OwnedFile(directory, FitName);
         string fitJson = JsonSerializer.Serialize(registration, Json);
@@ -93,13 +110,16 @@ public static class PhotogrammetryRegisteredDeliverables
             string destination = OpenSfmSurfaceSession.OwnedFile(directory, revision);
             if (!Directory.Exists(destination))
             {
+                if (runtime is null)
+                    throw new InvalidOperationException("The site registration was saved. Restore the bundled worker to publish its products.");
                 verified ??= await OpenSfmInitialWorker.VerifyRuntimeAsync(runtime, token).ConfigureAwait(false);
                 await PublishRevisionAsync(project, registration, products, destination, verified, token).ConfigureAwait(false);
             }
             var result = await VerifyPublishedAsync(destination, registration.Id, products, token).ConfigureAwait(false);
+            control.RequireCurrent(token);
             var definitions = products.ToDictionary(item => item.Name, StringComparer.Ordinal);
             string frame = registration.IsLocalSite ? "Local Site" : "Registered Grid";
-            string lineage = $"{revision} / {registration.Id:N}";
+            string lineage = Lineage(revision, registration);
             if (isTiled)
             {
                 foreach (var set in result.Products.GroupBy(product => definitions[product.Name].HistoryKind, StringComparer.Ordinal))
@@ -121,7 +141,31 @@ public static class PhotogrammetryRegisteredDeliverables
                 }
             await WriteIndexAsync(project, registration, epsg, published, token).ConfigureAwait(false);
         }
+        control.RequireCurrent(token);
         return directory;
+    }
+
+    internal static async Task VerifySurfaceAsync(string directory, OpenSfmSurfaceRun run,
+        PhotogrammetryGcpSiteAppliedRegistration registration, CancellationToken token)
+    {
+        string fit = OpenSfmSurfaceSession.OwnedFile(Path.GetDirectoryName(directory)!, FitName);
+        if (await File.ReadAllTextAsync(fit, token).ConfigureAwait(false) != JsonSerializer.Serialize(registration, Json))
+            throw new InvalidDataException("The published registration evidence has changed.");
+        await VerifyPublishedAsync(directory, registration.Id, SurfaceInputs(run, PhotogrammetryDeliverables.GetSurfaceProducts(run)), token)
+            .ConfigureAwait(false);
+    }
+
+    private static Product[] SurfaceInputs(OpenSfmSurfaceRun run, PhotogrammetryDeliverables.SurfaceProducts set)
+    {
+        var products = set.Files.ToDictionary(file => file.Name, StringComparer.Ordinal);
+        return set.Files.Select(file =>
+        {
+            string kind = file.Kind switch { "DSM" => "dsm", "Orthomosaic" => "ortho", _ => "cloud" };
+            // Use the matching sealed LAS for both encodings so their registered coordinates share the same source.
+            var source = Path.GetExtension(file.Name) == ".laz" ? products[Path.ChangeExtension(file.Name, ".las")] : file;
+            return new Product(file.Name, kind, OpenSfmSurfaceSession.OwnedFile(run.DirectoryPath, source.RelativePath),
+                source.Sha256, file.Kind);
+        }).ToArray();
     }
 
     private static async Task PublishRevisionAsync(PhotogrammetryProject project, PhotogrammetryGcpSiteAppliedRegistration registration,
@@ -167,7 +211,7 @@ public static class PhotogrammetryRegisteredDeliverables
             await File.WriteAllTextAsync(Path.Combine(staging, ReceiptName), JsonSerializer.Serialize(receipt, Json), token).ConfigureAwait(false);
             await project.VerifySavedRevisionAsync(token).ConfigureAwait(false);
             var control = await PhotogrammetryGroundControl.OpenAsync(project, token).ConfigureAwait(false);
-            if (control.SiteRegistration?.Id != registration.Id)
+            if (control.SiteRegistration?.Id != registration.Id || !HasCurrentShift(control, await OpenSfmStep1Session.LatestAsync(project, token).ConfigureAwait(false)))
                 throw new InvalidDataException("The saved registration changed during publication.");
             token.ThrowIfCancellationRequested();
             File.Delete(script);

@@ -107,7 +107,7 @@ public static partial class OpenSfmInitialWorker
         }
 
         bool libraryFixed = bindings.Count > 0;
-        if (libraryFixed && profile != OpenSfmCameraProfile.AdjustedPerspective)
+        if (libraryFixed && profile is not (OpenSfmCameraProfile.AdjustedPerspective or OpenSfmCameraProfile.AutoRtkFlightBrown))
             throw new InvalidOperationException("Use the standard camera mode with approved library calibrations, or use a factory camera trial.");
         if (bindings.Keys.Any(key => !groups.Any(group => group.Group.Flight == key.Flight && group.Group.Key == key.Key)))
             throw new InvalidDataException("A selected calibration no longer matches an admitted flight and its original camera mode.");
@@ -120,7 +120,7 @@ public static partial class OpenSfmInitialWorker
                 throw new InvalidOperationException("OpenSfM cannot mix fixed and adjusted optics. Select an approved revision for each included flight and camera group, or run with all camera optics adjustable.");
             FlightCameraLens? lens = profile switch
             {
-                OpenSfmCameraProfile.AdjustedPerspective => revision?.Lens,
+                OpenSfmCameraProfile.AdjustedPerspective or OpenSfmCameraProfile.AutoRtkFlightBrown => revision?.Lens,
                 OpenSfmCameraProfile.DjiFactoryBrownFixedTrial or OpenSfmCameraProfile.DjiFactoryBrownAdjustedTrial =>
                     identity.Key is not null && group.FactoryLens is not null ? group.FactoryLens :
                     throw new InvalidOperationException("A DJI Brown trial requires dated, un-dewarped originals for every camera group."),

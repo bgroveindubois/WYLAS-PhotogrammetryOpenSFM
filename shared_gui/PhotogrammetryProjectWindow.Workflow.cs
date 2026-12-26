@@ -82,15 +82,14 @@ internal sealed partial class PhotogrammetryProjectWindow
         if (node == workDeliverablesNode)
         {
             bool tiled = surfaceStatus?.Step2 is { } dense && PhotogrammetryDeliverables.IsTiled(dense);
-            Add("Open current dense cloud in Potree…", idle && initialRuntime is not null && CanOpenSurfaceReview(surfaceStatus?.Step2) && !tiled,
+            Add("Open current dense cloud in Potree…", idle && HasAppliedShift && initialRuntime is not null && CanOpenSurfaceReview(surfaceStatus?.Step2) && !tiled,
                 () => _ = OpenCurrentPotreePreviewAsync());
             if (tiled)
-                menu.Items[^1].ToolTipText = "The current result is a set of LAS tiles. Open the tile folder from Results.";
-            Add("Create WYLAS Terrain Vision project…", idle && CanCreateTerrainVisionProject,
+                menu.Items[^1].ToolTipText = "This cloud uses tiles. After applying the shift, open the registered tiles from Results.";
+            Add("Create registered Terrain Vision project…", idle && CanCreateTerrainVisionProject,
                 () => _ = CreateTerrainVisionProjectAsync());
-            if (groundControl?.SiteRegistration?.MatchesStep1(initialReview) == true)
-                Add("Create registered Terrain Vision project…", idle && CanCreateTerrainVisionProject,
-                    () => _ = CreateTerrainVisionProjectAsync(registered: true));
+            if (!HasAppliedShift)
+                menu.Items[^1].ToolTipText = ShiftNotice();
             Add("Project info and export history…", idle, () => _ = OpenProjectDeliveryHistoryAsync());
             return;
         }
@@ -160,7 +159,7 @@ internal sealed partial class PhotogrammetryProjectWindow
                 return "Next · Dense options or Run Step 2";
             if (PlanChanged(project, 3, surfaceStatus?.Step3?.Receipt.StartedUtc) || !CanOpenSurfaceReview(surfaceStatus?.Step3))
                 return "Next · Ortho options or Run Step 3";
-            return "Next · Step 4 work deliverables";
+            return HasAppliedShift ? "Next · Step 4 shifted deliverables" : ShiftNotice();
         }
         catch (Exception error) when (IsReviewError(error))
         {
@@ -214,7 +213,9 @@ internal sealed partial class PhotogrammetryProjectWindow
 
     private Step1Plan DefaultStep1Plan() => Step1Plan.Default with
     {
-        ExactCameraPositionTrial = ExactCameraPositionTrialAvailable(CanonicalRuntime())
+        ExactCameraPositionTrial = ExactCameraPositionTrialAvailable(CanonicalRuntime()),
+        CameraProfile = ExactCameraPositionTrialAvailable(CanonicalRuntime())
+            ? OpenSfmCameraProfile.AutoRtkFlightBrown : OpenSfmCameraProfile.AdjustedPerspective
     };
 
     private OpenSfmInitialRuntime ResolveStep1Runtime(Step1Plan plan)
@@ -238,7 +239,7 @@ internal sealed partial class PhotogrammetryProjectWindow
         internal static Step1Plan Default { get; } = new(null, new(0.08, 0.10), OpenSfmCameraProfile.AdjustedPerspective,
             OpenSfmTiePointProfile.RtkNeighbourPairs, null, false, FeatureResolution: OpenSfmFeatureResolution.Full);
 
-        internal bool UsesLegacyProcessing() => CameraProfile != OpenSfmCameraProfile.AdjustedPerspective ||
+        internal bool UsesLegacyProcessing() => CameraProfile is not (OpenSfmCameraProfile.AdjustedPerspective or OpenSfmCameraProfile.AutoRtkFlightBrown) ||
             !HasStandardMatching() || UseCanonicalTrial;
 
         internal bool HasStandardMatching() => TiePointProfile is

@@ -53,7 +53,7 @@ public sealed record OpenSfmStep1Receipt(Guid? ProjectId, string? ProjectSha256,
     OpenSfmStep1Limits? CameraFitLimits = null, bool ExactCameraPositionTrial = false,
     int FittingGcpCount = 0, string? FittingGcpSha256 = null, string? FittingMarksSha256 = null, string? FittingSourceRevision = null,
     OpenSfmFeatureResolution? FeatureResolution = null, string? CameraGroupsSha256 = null,
-    bool? FixedCameraIntrinsics = null);
+    bool? FixedCameraIntrinsics = null, string? FlightLensStatus = null);
 
 public sealed partial record OpenSfmStep1Session(string DirectoryPath, OpenSfmStep1Receipt Receipt)
 {
@@ -370,7 +370,7 @@ public sealed partial record OpenSfmStep1Session(string DirectoryPath, OpenSfmSt
                 GeographicCameraCsvSha256 = reconstruction.GeographicCameraCsvSha256,
                 GridCameraCsvSha256 = reconstruction.GridCameraCsvSha256, GridCameraReferenceSha256 = reconstruction.GridCameraReferenceSha256,
                 ExpectedCameraCount = reconstruction.CameraCount + unregistered.Length, UnregisteredImages = unregistered,
-                CameraGroupsSha256 = reconstruction.CameraGroupsSha256, FixedCameraIntrinsics = reconstruction.FixedCameraIntrinsics,
+                CameraGroupsSha256 = reconstruction.CameraGroupsSha256, FixedCameraIntrinsics = reconstruction.FixedCameraIntrinsics, FlightLensStatus = reconstruction.FlightLensStatus,
                 EngineReceiptSha256 = await HashAsync(reconstruction.ReceiptPath, token).ConfigureAwait(false)
             };
             var state = OpenSfmStep1State.AwaitingCheckpoints;
@@ -608,6 +608,11 @@ public sealed partial record OpenSfmStep1Session(string DirectoryPath, OpenSfmSt
         lines.Append($"<p>{receipt.CameraCount}/{Math.Max(receipt.CameraCount, receipt.ExpectedCameraCount)} reconstructed cameras, {receipt.SparsePointCount} sparse points. Mean image residual {Number(receipt.MeanReprojectionErrorPixels)} px.</p>");
         if (receipt.CameraGroupsSha256 is not null)
             lines.Append("<p><a href='engine/camera-groups.json'>Flight camera groups and calibration revisions</a></p>");
+        if (receipt.CameraProfile == OpenSfmCameraProfile.AutoRtkFlightBrown && receipt.CameraCount > 0)
+        {
+            lines.Append("<p><a href='engine/flight-brown.json'>Flight lens data and fitted tie residuals</a></p>");
+            lines.Append($"<p>{Text(receipt.FlightLensStatus)}</p>");
+        }
         if (receipt.UnregisteredImages is { Length: > 0 } missing)
         {
             lines.Append($"<details><summary>{missing.Length} unregistered images</summary><ul>");
